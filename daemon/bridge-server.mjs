@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,9 +15,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = dirname(__dirname);
 const UI_DIR = join(ROOT_DIR, 'capsule', 'ui');
 const LAUNCHER_VBS = join(__dirname, 'start-capsule.vbs');
+const YAN_PROXY_HTML = join(__dirname, 'yan-proxy.html');
+const VOICE_WORKER_PS1 = join(__dirname, 'voice-worker.ps1');
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
-const VERSION = '3.0.1';
+const VERSION = '3.0.2';
 
 const state = {
   cdpAlive: false,
@@ -32,9 +35,14 @@ const state = {
   theme: 'dark',
   lang: 'zh-CN',
   autoSend: true,
+  voiceActive: false,
+  voiceReady: false,
+  voiceEngine: '',
 };
 
 let busyClearTimer = null;
+let voiceProc = null;
+let voiceStdoutBuf = '';
 const sseClients = new Map(); // res -> { role: 'capsule' | 'yan' | 'other' }
 
 function countRole(role) {
@@ -66,8 +74,121 @@ function getStatusSnapshot() {
     theme: state.theme,
     lang: state.lang,
     autoSend: state.autoSend,
+    voiceActive: state.voiceActive,
+    voiceReady: state.voiceReady,
+    voiceEngine: state.voiceEngine,
     launcherPath: existsSync(LAUNCHER_VBS) ? LAUNCHER_VBS : '',
   };
+}
+
+function stopVoiceWorker(notify = true) {
+  const hadProc = Boolean(voiceProc);
+  if (voiceProc) {
+    const p = voiceProc;
+    voiceProc = null;
+    try { p.kill(); } catch {}
+  }
+  voiceStdoutBuf = '';
+  state.voiceActive = false;
+  state.voiceReady = false;
+  state.voiceEngine = '';
+  if (notify && hadProc) {
+    broadcast('voice', { type: 'stopped', ts: Date.now() });
+    broadcastStatus();
+  }
+}
+
+function startVoiceWorker(lang = 'zh-CN') {
+  stopVoiceWorker(false);
+  if (!existsSync(VOICE_WORKER_PS1)) {
+    return { ok: false, error: '未找到 voice-worker.ps1 脚本' };
+  }
+  const safeLang = typeof lang === 'string' && lang.trim() ? lang.trim() : state.lang || 'zh-CN';
+  state.voiceActive = true;
+  state.voiceReady = false;
+  state.voiceEngine = '';
+  voiceStdoutBuf = '';
+
+  const proc = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      VOICE_WORKER_PS1,
+      '-Lang',
+      safeLang,
+      '-MinConfidence',
+      '0.38',
+    ],
+    {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+  voiceProc = proc;
+
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    if (voiceProc !== proc) return;
+    voiceStdoutBuf += chunk;
+    let idx;
+    while ((idx = voiceStdoutBuf.indexOf('\n')) !== -1) {
+      const line = voiceStdoutBuf.slice(0, idx).trim();
+      voiceStdoutBuf = voiceStdoutBuf.slice(idx + 1);
+      if (!line) continue;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (msg.type === 'ready') {
+        state.voiceReady = true;
+        state.voiceEngine = String(msg.engine || msg.lang || '');
+        broadcast('voice', { type: 'ready', lang: msg.lang || safeLang, engine: state.voiceEngine, ts: Date.now() });
+        broadcastStatus();
+      } else if (msg.type === 'interim') {
+        broadcast('voice', { type: 'interim', text: String(msg.text || ''), ts: Date.now() });
+      } else if (msg.type === 'final') {
+        broadcast('voice', {
+          type: 'final',
+          text: String(msg.text || ''),
+          confidence: Number(msg.confidence || 0),
+          ts: Date.now(),
+        });
+      } else if (msg.type === 'error') {
+        broadcast('voice', { type: 'error', message: String(msg.message || '语音识别异常'), ts: Date.now() });
+        stopVoiceWorker(false);
+        broadcastStatus();
+      }
+    }
+  });
+
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => {
+    if (voiceProc !== proc) return;
+    const text = String(chunk || '').trim();
+    if (text) {
+      process.stderr.write(`[fast-chrome-voice] ${text}\n`);
+    }
+  });
+
+  proc.on('exit', () => {
+    if (voiceProc === proc) {
+      voiceProc = null;
+      state.voiceActive = false;
+      state.voiceReady = false;
+      state.voiceEngine = '';
+      broadcast('voice', { type: 'stopped', ts: Date.now() });
+      broadcastStatus();
+    }
+  });
+
+  broadcastStatus();
+  return { ok: true, starting: true, lang: safeLang };
 }
 
 function broadcast(event, data, targetRole = null) {
@@ -184,6 +305,23 @@ const server = http.createServer(async (req, res) => {
     serveStatic(res, join(UI_DIR, 'app.js'), 'application/javascript; charset=utf-8');
     return;
   }
+  if (req.method === 'GET' && pathname === '/yan-proxy.html') {
+    serveStatic(res, YAN_PROXY_HTML, 'text/html; charset=utf-8');
+    return;
+  }
+
+  // --- Offline System.Speech Voice Control ---
+  if (req.method === 'POST' && pathname === '/voice/start') {
+    const body = await readJsonBody(req);
+    const result = startVoiceWorker(body.lang || state.lang || 'zh-CN');
+    sendJson(res, result.ok ? 200 : 500, { ...result, ...getStatusSnapshot() });
+    return;
+  }
+  if (req.method === 'POST' && pathname === '/voice/stop') {
+    stopVoiceWorker(true);
+    sendJson(res, 200, getStatusSnapshot());
+    return;
+  }
 
   // --- Health & Status ---
   if (req.method === 'GET' && pathname === '/health') {
@@ -270,6 +408,21 @@ const server = http.createServer(async (req, res) => {
   }
 
   // --- Yan Agent Session & Run State Sync ---
+  function normalizeSessionTitle(raw) {
+    const cleaned = String(raw || '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '未命名会话';
+    const m = cleaned.match(/^(.+?)\s+\1$/);
+    if (m && m[1]) return m[1].trim().slice(0, 42);
+    const parts = cleaned.split(' ');
+    if (parts.length >= 2 && parts.length % 2 === 0) {
+      const half = parts.length / 2;
+      const a = parts.slice(0, half).join(' ');
+      const b = parts.slice(half).join(' ');
+      if (a === b) return a.slice(0, 42);
+    }
+    return cleaned.slice(0, 42);
+  }
+
   if (req.method === 'POST' && pathname === '/yan-sync') {
     const body = await readJsonBody(req);
     if (Array.isArray(body.sessions)) {
@@ -277,7 +430,7 @@ const server = http.createServer(async (req, res) => {
         .slice(0, 30)
         .map((s) => ({
           id: String(s?.id || ''),
-          title: String(s?.title || '未命名会话').slice(0, 48),
+          title: normalizeSessionTitle(s?.title),
           active: Boolean(s?.active),
         }))
         .filter((s) => s.id);
@@ -325,6 +478,7 @@ const server = http.createServer(async (req, res) => {
         await ensureChromeRunning();
         await refreshCdpStatus(false);
       } else if (type === 'abort') {
+        stopVoiceWorker(true);
         setBusy('', '');
         broadcast('abort', { source: body.source || 'capsule', ts: Date.now() });
         await abortAllActivePages().catch(() => 0);
@@ -390,4 +544,14 @@ server.on('error', async (err) => {
 server.listen(BRIDGE_PORT, '127.0.0.1', () => {
   process.stdout.write(`[fast-chrome-bridge] v${VERSION} listening on http://127.0.0.1:${BRIDGE_PORT}\n`);
   refreshCdpStatus(true).catch(() => {});
+});
+
+process.on('exit', () => stopVoiceWorker(false));
+process.on('SIGINT', () => {
+  stopVoiceWorker(false);
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopVoiceWorker(false);
+  process.exit(0);
 });

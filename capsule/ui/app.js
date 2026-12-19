@@ -22,6 +22,7 @@
     menuOpen: false,
     edgeDocked: false,
     listening: false,
+    voiceStarting: false,
     doneFlash: '',
     toastText: '',
     toastErr: false,
@@ -46,7 +47,6 @@
   let toastTimer = null;
   let edgeDimTimer = null;
   let blurCloseTimer = null;
-  let recog = null;
   let lastReportedSize = '';
   let lastActiveState = false;
 
@@ -129,15 +129,15 @@
   stage.addEventListener('pointerleave', () => resetEdgeDim());
 
   // ── Window Resize & Focus Coordination ──
-  function computeTargetSize() {
-    let w = 146;
-    let h = 64;
-    if (state.mode === 'live') {
-      w = 270;
-      h = 66;
-    } else if (state.mode === 'command') {
-      w = 380;
-      h = shouldShowSessionBar() ? 104 : 74;
+  function computeTargetSize(effMode = computeEffectiveMode()) {
+    let w = 104;
+    let h = 46;
+    if (effMode === 'live') {
+      w = 256;
+      h = 50;
+    } else if (effMode === 'command') {
+      w = 370;
+      h = shouldShowSessionBar() ? 88 : 58;
     }
 
     if (state.menuOpen) {
@@ -151,14 +151,14 @@
     return { w, h };
   }
 
-  function syncNativeWindow() {
-    const { w, h } = computeTargetSize();
-    const key = `${w}x${h}:${state.mode}`;
+  function syncNativeWindow(effMode = computeEffectiveMode()) {
+    const { w, h } = computeTargetSize(effMode);
+    const key = `${w}x${h}:${effMode}`;
     if (key !== lastReportedSize) {
       lastReportedSize = key;
-      ipcSend({ type: 'resize', width: w, height: h, mode: state.mode });
+      ipcSend({ type: 'resize', width: w, height: h, mode: effMode });
     }
-    const wantActive = state.mode === 'command' || state.menuOpen;
+    const wantActive = effMode === 'command' || state.menuOpen;
     if (wantActive !== lastActiveState) {
       lastActiveState = wantActive;
       ipcSend({ type: wantActive ? 'activate' : 'deactivate' });
@@ -185,13 +185,13 @@
   }
 
   function computeEffectiveMode() {
-    if (state.mode === 'command' || state.listening) return 'command';
+    if (state.mode === 'command' || state.listening || state.voiceStarting) return 'command';
     if (isBusy() || state.doneFlash) return 'live';
     return 'idle';
   }
 
   function computeOrbState() {
-    if (state.listening) return 'listening';
+    if (state.listening || state.voiceStarting) return 'listening';
     if (isBusy()) return 'busy';
     if (state.doneFlash) return 'done';
     if (!state.bridgeOnline) return 'offline';
@@ -231,9 +231,11 @@
         ? '发送指令 (Enter)'
         : `语音指令 (${state.hotkey})`;
 
-    cmdInput.placeholder = state.listening
-      ? '正在聆听… 说「停止」可急停'
-      : `输入指令… (${state.hotkey})`;
+    cmdInput.placeholder = state.voiceStarting
+      ? '正在准备麦克风…'
+      : state.listening
+        ? '正在聆听… 说「停止」可急停'
+        : `输入指令… (${state.hotkey})`;
 
     const target = getTargetSession();
     sessionName.textContent = target ? target.title : '当前会话';
@@ -246,7 +248,7 @@
     microToast.classList.toggle('show', Boolean(state.toastText));
     microToast.classList.toggle('is-err', state.toastErr);
 
-    syncNativeWindow();
+    syncNativeWindow(effMode);
     resetEdgeDim();
   }
 
@@ -270,7 +272,7 @@
   }
 
   function exitCommand() {
-    if (state.listening) return;
+    if (state.listening || state.voiceStarting) return;
     state.mode = 'idle';
     state.menuOpen = false;
     try { cmdInput.blur(); } catch {}
@@ -316,85 +318,41 @@
     showToast(toastMsg, true, 1600);
   }
 
-  // ── Speech Recognition ──
-  function stopVoice() {
+  // ── Offline Bridge Speech Recognition (Windows System.Speech) ──
+  function stopVoice(notifyBridge = true) {
+    const wasActive = state.listening || state.voiceStarting;
     state.listening = false;
-    if (recog) {
-      try {
-        recog.onend = null;
-        recog.stop();
-      } catch {}
-      recog = null;
+    state.voiceStarting = false;
+    if (notifyBridge && wasActive) {
+      fetch('/voice/stop', { method: 'POST' }).catch(() => {});
     }
     render();
   }
 
-  function toggleVoice() {
-    if (state.listening) {
-      stopVoice();
+  async function toggleVoice() {
+    if (state.listening || state.voiceStarting) {
+      stopVoice(true);
       if (!cmdInput.value.trim()) state.mode = 'idle';
       render();
       return;
     }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
+    if (!state.bridgeOnline) {
       enterCommand(true);
-      showToast('当前环境不支持语音，可按 Win+H 听写或直接输入', true, 2600);
+      showToast('桥接未连接，请稍后重试', true, 2000);
       return;
     }
 
     enterCommand(false);
-    const r = new SR();
-    r.lang = state.lang || 'zh-CN';
-    r.continuous = true;
-    r.interimResults = true;
-    r.maxAlternatives = 1;
+    state.voiceStarting = true;
+    state.listening = false;
+    render();
 
-    r.onstart = () => {
-      state.listening = true;
+    const res = await apiPost('/voice/start', { lang: state.lang || 'zh-CN' });
+    if (!res || !res.ok) {
+      state.voiceStarting = false;
+      state.listening = false;
+      showToast(res?.error || '语音引擎启动失败，请直接打字', true, 2400);
       render();
-    };
-    r.onresult = (ev) => {
-      let interim = '';
-      let finalText = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const seg = ev.results[i][0]?.transcript || '';
-        if (ev.results[i].isFinal) finalText += seg;
-        else interim += seg;
-      }
-      if (interim) {
-        cmdInput.value = interim;
-        render();
-      }
-      if (finalText.trim()) {
-        sendCommand(finalText.trim(), 'capsule-voice');
-      }
-    };
-    r.onerror = (ev) => {
-      const code = ev?.error || '';
-      if (code === 'not-allowed') {
-        stopVoice();
-        showToast('请允许麦克风权限', true, 2200);
-      } else if (code === 'network' || code === 'service-not-allowed') {
-        stopVoice();
-        showToast('语音服务不可用，可按 Win+H 听写或打字', true, 2600);
-      } else if (code !== 'no-speech' && code !== 'aborted') {
-        stopVoice();
-        showToast('语音暂不可用，请直接输入', true, 2200);
-      }
-    };
-    r.onend = () => {
-      if (state.listening && recog === r) {
-        try { r.start(); } catch { stopVoice(); }
-      }
-    };
-
-    recog = r;
-    try {
-      r.start();
-    } catch {
-      stopVoice();
-      showToast('无法启动语音，请按 Win+H 或直接输入', true, 2400);
     }
   }
 
@@ -435,9 +393,34 @@
         }
       });
       es.addEventListener('abort', () => {
-        stopVoice();
+        stopVoice(false);
         state.busyText = '';
         showToast('已急停', true, 1400);
+      });
+      es.addEventListener('voice', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data || '{}');
+          if (msg.type === 'ready') {
+            state.voiceStarting = false;
+            state.listening = true;
+            state.mode = 'command';
+            render();
+          } else if (msg.type === 'interim' && msg.text) {
+            cmdInput.value = msg.text;
+            render();
+          } else if (msg.type === 'final' && msg.text) {
+            sendCommand(msg.text, 'capsule-voice');
+          } else if (msg.type === 'error') {
+            state.voiceStarting = false;
+            state.listening = false;
+            showToast(msg.message || '语音识别异常', true, 2400);
+            render();
+          } else if (msg.type === 'stopped') {
+            state.voiceStarting = false;
+            state.listening = false;
+            render();
+          }
+        } catch {}
       });
       es.addEventListener('show-capsule', (ev) => {
         ipcSend({ type: 'show' });
@@ -587,7 +570,7 @@
     if (blurCloseTimer) clearTimeout(blurCloseTimer);
     blurCloseTimer = setTimeout(() => {
       if (state.menuOpen) state.menuOpen = false;
-      if (state.mode === 'command' && !state.listening && !cmdInput.value.trim()) {
+      if (state.mode === 'command' && !state.listening && !state.voiceStarting && !cmdInput.value.trim()) {
         state.mode = 'idle';
       }
       render();

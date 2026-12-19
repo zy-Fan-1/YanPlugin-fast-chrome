@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Fast Chrome Yan Proxy</title>
+</head>
+<body>
+<script>
+(() => {
+  const CHANNEL = 'fc-yan-proxy';
+  let es = null;
+  let retryTimer = null;
+
+  function postParent(msg) {
+    try {
+      window.parent.postMessage({ channel: CHANNEL, ...msg }, '*');
+    } catch {}
+  }
+
+  function connectSSE() {
+    if (es) {
+      try { es.close(); } catch {}
+      es = null;
+    }
+    try {
+      es = new EventSource('/events?role=yan');
+      es.onopen = () => {
+        postParent({ type: 'ready' });
+      };
+      for (const evtName of ['status', 'command', 'abort', 'voice']) {
+        es.addEventListener(evtName, (ev) => {
+          let data = null;
+          try { data = JSON.parse(ev.data); } catch { data = ev.data; }
+          postParent({ type: 'sse', event: evtName, data });
+        });
+      }
+      es.onerror = () => {
+        postParent({ type: 'disconnected' });
+        try { es.close(); } catch {}
+        es = null;
+        if (!retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            connectSSE();
+          }, 2500);
+        }
+      };
+    } catch {
+      postParent({ type: 'disconnected' });
+    }
+  }
+
+  window.addEventListener('message', async (ev) => {
+    const msg = ev && ev.data;
+    if (!msg || msg.channel !== CHANNEL) return;
+    if (msg.type === 'ping') {
+      postParent({ type: es && es.readyState === EventSource.OPEN ? 'ready' : 'pong' });
+      return;
+    }
+    if (msg.type === 'fetch' && msg.reqId && typeof msg.path === 'string') {
+      const path = msg.path.startsWith('/') ? msg.path : '/' + msg.path;
+      const method = (msg.method || 'POST').toUpperCase();
+      try {
+        const opts = { method, headers: {} };
+        if (method !== 'GET' && method !== 'HEAD') {
+          opts.headers['Content-Type'] = 'application/json';
+          opts.body = JSON.stringify(msg.body || {});
+        }
+        const r = await fetch(path, opts);
+        const data = await r.json().catch(() => ({ ok: r.ok }));
+        postParent({
+          type: 'fetch-result',
+          reqId: msg.reqId,
+          ok: r.ok,
+          status: r.status,
+          data,
+        });
+      } catch (err) {
+        postParent({
+          type: 'fetch-result',
+          reqId: msg.reqId,
+          ok: false,
+          status: 0,
+          data: { ok: false, error: err && err.message ? err.message : 'offline' },
+        });
+      }
+    }
+  });
+
+  // Announce load immediately and open SSE stream
+  postParent({ type: 'loaded' });
+  connectSSE();
+})();
+</script>
+</body>
+</html>

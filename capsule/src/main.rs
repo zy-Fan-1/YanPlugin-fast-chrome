@@ -346,7 +346,7 @@ fn main() {
 
     let window = WindowBuilder::new()
         .with_title("Fast Chrome Capsule")
-        .with_inner_size(LogicalSize::new(146.0, 64.0))
+        .with_inner_size(LogicalSize::new(104.0, 46.0))
         .with_transparent(true)
         .with_decorations(false)
         .with_undecorated_shadow(false)

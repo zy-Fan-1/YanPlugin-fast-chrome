@@ -44,16 +44,20 @@
 
     <!-- Main Dynamic Glass Capsule -->
     <div class="pill" id="pill" role="region" aria-label="Fast Chrome 灵动胶囊">
+      <div class="pill-ambient" aria-hidden="true"></div>
+      <div class="pill-rim" aria-hidden="true"></div>
       <div class="pill-sheen" aria-hidden="true"></div>
 
-      <!-- Aurora breathing orb (drag handle + live state indicator) -->
+      <!-- Three-layer Liquid Aurora Optical Orb (drag handle + live state indicator) -->
       <div class="orb-wrap" id="orbWrap" title="拖动移动 · 单击输入">
         <span class="orb">
-          <span class="orb-core"></span>
+          <span class="orb-halo" aria-hidden="true"></span>
+          <span class="orb-fluid" aria-hidden="true"></span>
+          <span class="orb-spec" aria-hidden="true"></span>
         </span>
       </div>
 
-      <!-- Idle / Live concise text -->
+      <!-- Live / Done concise text (hidden in idle mode for ultra-clean silhouette) -->
       <span class="status-label" id="statusLabel">就绪</span>
 
       <!-- Command mode borderless input -->
@@ -69,8 +73,9 @@
 
       <!-- Right smart controls -->
       <div class="controls">
-        <!-- Smart Action: Mic / Listening Wave / Send Arrow -->
+        <!-- Smart Action: Idle Micro-wave / Hover Mic / Listening Wave / Send Arrow -->
         <button class="icon-btn action-btn" id="actionBtn" type="button" aria-pressed="false" title="语音指令 (Alt+Space)">
+          <span class="idle-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <svg class="ic-mic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="2.5" width="6" height="11" rx="3"/>
             <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/>

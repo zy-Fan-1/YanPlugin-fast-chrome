@@ -402,7 +402,7 @@ async function handleRpc(req) {
         result: {
           protocolVersion: clientVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: 'fast-chrome-mcp', version: '3.0.1' },
+          serverInfo: { name: 'fast-chrome-mcp', version: '3.0.2' },
         },
       });
       return;

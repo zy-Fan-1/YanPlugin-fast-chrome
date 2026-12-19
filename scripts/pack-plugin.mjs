@@ -23,6 +23,7 @@ function main() {
   cpSync(join(ROOT_DIR, 'instructions.md'), join(STAGE_DIR, 'instructions.md'));
   cpSync(join(ROOT_DIR, 'skills'), join(STAGE_DIR, 'skills'), { recursive: true });
   cpSync(join(ROOT_DIR, 'mcp'), join(STAGE_DIR, 'mcp'), { recursive: true });
+  cpSync(join(ROOT_DIR, 'yan-extension'), join(STAGE_DIR, 'yan-extension'), { recursive: true });
   cpSync(join(ROOT_DIR, 'package.json'), join(STAGE_DIR, 'package.json'));
 
   const zipTemp = join(DIST_DIR, `${PLUGIN_ID}-${VERSION}.zip`);

@@ -16,7 +16,7 @@ const UI_DIR = join(ROOT_DIR, 'capsule', 'ui');
 const LAUNCHER_VBS = join(__dirname, 'start-capsule.vbs');
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 
 const state = {
   cdpAlive: false,

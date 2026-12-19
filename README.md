@@ -1,4 +1,4 @@
-# Fast Chrome v3.0
+# Fast Chrome v3.0.1 (`YanPlugin-fast-chrome`)
 
 **解耦式 Windows 真透明置顶桌面灵动胶囊 + 本地 19222 桥接中心 + 零冲突高速 Chrome CDP MCP + Yan Agent 多会话路由扩展。**
 
@@ -59,20 +59,29 @@
 - Node.js `>= 22.0.0`
 - 如需自行编译桌面胶囊壳：Rust stable（MSVC 工具链）
 
-### 方式一：下载 Release 便携包（推荐）
-1. 前往 GitHub Releases 下载 `fast-chrome-v3.0.0-win-x64.zip` 并解压（或单独下载 `fast-chrome-capsule-win-x64.exe`）。
+### 方式一：Yan Agent 插件市场一键安装（推荐）
+本仓库已符合 Yan Agent 社区插件市场规范（仓库名 `YanPlugin-fast-chrome`，根目录 `yan-plugin.json` 且 `id` 与仓库名一致）：
+1. 打开 Yan Agent → **扩展 → 插件 → 插件市场**，刷新即可发现 **Fast Chrome**；
+2. 若 GitHub 搜索限流或延迟，可直接粘贴仓库地址安装：
+   ```text
+   zy-Fan-1/YanPlugin-fast-chrome
+   ```
+3. 如需同时使用独立置顶桌面灵动胶囊，请下载 Release 便携包并双击 `daemon/start-capsule.vbs`（或运行 `fast-chrome-capsule.exe`）。
+
+### 方式二：下载 Release 便携包
+1. 前往 GitHub Releases 下载 `YanPlugin-fast-chrome-v3.0.1-win-x64.zip` 并解压（或单独下载 `fast-chrome-capsule-win-x64.exe`）。
 2. 双击 `daemon/start-capsule.vbs` 或 `fast-chrome-capsule.exe` 即可弹出真透明置顶灵动胶囊（会自动拉起本地 `19222` 桥接）。
-3. 接入 Yan Agent：
+3. 接入 Yan Agent（如改为自定义 MCP 方式挂载）：
    ```bash
    node scripts/sync-to-yan.mjs
    ```
    （若你的 `YanData` 在自定义路径，加上 `--yan-data "<path-to-YanData>"`。）
-4. 在 Yan Agent 中重载 UI 扩展并刷新 MCP 列表，即可在 MCP 面板看到 `fast-chrome`。
+4. 在 Yan Agent 中重载 UI 扩展并刷新 MCP 列表。
 
-### 方式二：从源码构建
+### 方式三：从源码构建
 ```bash
-git clone https://github.com/zy-Fan-1/Fast-Chrome.git
-cd Fast-Chrome
+git clone https://github.com/zy-Fan-1/YanPlugin-fast-chrome.git
+cd YanPlugin-fast-chrome
 
 # 编译真透明桌面胶囊 (输出至 capsule/target/release/fast-chrome-capsule.exe)
 npm run build:capsule
@@ -112,7 +121,7 @@ scripts\start-capsule.bat
 npm run start:daemon   # 单独启动 19222 桥接中心
 npm run start:mcp      # 单独启动 MCP stdio 服务
 npm test               # 运行端到端冒烟测试（需要 Chrome 或允许自动拉起）
-npm run pack:plugin    # 打包分发用 dist/fast-chrome-3.0.0.yan-plugin
+npm run pack:plugin    # 打包分发用 dist/YanPlugin-fast-chrome-3.0.1.yan-plugin
 ```
 
 ---
@@ -120,7 +129,11 @@ npm run pack:plugin    # 打包分发用 dist/fast-chrome-3.0.0.yan-plugin
 ## 📂 目录结构
 
 ```text
-Fast-Chrome/
+YanPlugin-fast-chrome/
+├── yan-plugin.json           # Yan 插件市场根目录清单 (id = YanPlugin-fast-chrome)
+├── instructions.md           # 插件指令说明
+├── skills/
+│   └── fast-chrome/SKILL.md  # 配套高速操控技能
 ├── capsule/
 │   ├── Cargo.toml
 │   ├── src/main.rs           # Rust 真透明置顶原生壳（单实例 / 热键 / 无焦点 / 拖拽）
@@ -132,14 +145,13 @@ Fast-Chrome/
 │   ├── bridge-server.mjs     # 独立本地 HTTP/SSE 桥接中心 (:19222)
 │   └── start-capsule.vbs     # 静默无黑框启动器
 ├── mcp/
-│   ├── server.mjs            # 纯粹化 fast-chrome MCP v3.0 (6 个工具)
+│   ├── server.mjs            # 纯粹化 fast-chrome MCP v3.0.1 (6 个工具)
 │   ├── cdp.mjs               # CDP 连接管理、多标签并发与直接急停
 │   ├── dom.mjs               # 观察/批处理引擎（仅留点击光圈，无重复胶囊）
 │   ├── bridge-client.mjs     # 非阻塞进度上报客户端
 │   ├── launch-chrome.mjs
 │   └── test-smoke.mjs
 ├── yan-extension/            # Yan Agent UI 扩展（会话路由 + 侧栏设置）
-├── plugin/                   # 标准 Yan 插件清单、指令与 SKILL.md
 └── scripts/                  # 同步部署、插件打包与启动脚本
 ```
 

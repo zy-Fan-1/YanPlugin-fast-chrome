@@ -1,0 +1,7 @@
+node_modules/
+capsule/target/
+dist/
+*.yan-plugin
+*.log
+.DS_Store
+Thumbs.db

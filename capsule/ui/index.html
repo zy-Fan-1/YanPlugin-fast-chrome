@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fast Chrome Capsule</title>
+  <link rel="stylesheet" href="/capsule/style.css" />
+</head>
+<body>
+  <div class="stage" id="stage" data-mode="idle" data-orb="idle">
+    <!-- Optional floating micro-toast above capsule -->
+    <div class="micro-toast" id="microToast" aria-live="polite"></div>
+
+    <!-- Compact inline glass context menu -->
+    <div class="ctx-menu" id="ctxMenu" role="menu" aria-hidden="true">
+      <button class="ctx-item" type="button" data-act="theme" title="切换曜石暗 / 凝霜明">
+        <span id="ctxThemeLabel">凝霜明</span>
+      </button>
+      <span class="ctx-sep"></span>
+      <button class="ctx-item" type="button" data-act="chrome" title="启动或连接独立 Chrome">
+        <span>Chrome</span>
+      </button>
+      <span class="ctx-sep"></span>
+      <button class="ctx-item" type="button" data-act="reset" title="复位到右下角">
+        <span>复位</span>
+      </button>
+      <span class="ctx-sep"></span>
+      <button class="ctx-item is-dim" type="button" data-act="hide" title="隐藏胶囊（可在 Yan 侧栏唤起）">
+        <span>隐藏</span>
+      </button>
+    </div>
+
+    <!-- Multi-session routing micro bar (shown only in command mode when >1 session or pinned) -->
+    <div class="session-bar" id="sessionBar" aria-hidden="true">
+      <button class="session-chip" id="sessionCycleBtn" type="button" title="点击切换目标会话">
+        <span class="session-prefix">发往</span>
+        <span class="session-name" id="sessionName">当前会话</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <button class="pin-btn" id="pinBtn" type="button" aria-pressed="false" title="钉选锁定当前会话">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1Z"/></svg>
+      </button>
+    </div>
+
+    <!-- Main Dynamic Glass Capsule -->
+    <div class="pill" id="pill" role="region" aria-label="Fast Chrome 灵动胶囊">
+      <div class="pill-sheen" aria-hidden="true"></div>
+
+      <!-- Aurora breathing orb (drag handle + live state indicator) -->
+      <div class="orb-wrap" id="orbWrap" title="拖动移动 · 单击输入">
+        <span class="orb">
+          <span class="orb-core"></span>
+        </span>
+      </div>
+
+      <!-- Idle / Live concise text -->
+      <span class="status-label" id="statusLabel">就绪</span>
+
+      <!-- Command mode borderless input -->
+      <input
+        class="cmd-input"
+        id="cmdInput"
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="说点什么或输入指令…"
+        aria-label="Fast Chrome 指令输入"
+      />
+
+      <!-- Right smart controls -->
+      <div class="controls">
+        <!-- Smart Action: Mic / Listening Wave / Send Arrow -->
+        <button class="icon-btn action-btn" id="actionBtn" type="button" aria-pressed="false" title="语音指令 (Alt+Space)">
+          <svg class="ic-mic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2.5" width="6" height="11" rx="3"/>
+            <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+          <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <svg class="ic-send" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5"/>
+            <polyline points="6 11 12 5 18 11"/>
+          </svg>
+        </button>
+
+        <!-- Coral Emergency Stop Button (shown only during Live / Running / Listening) -->
+        <button class="icon-btn stop-btn" id="stopBtn" type="button" title="急停 (停止当前操作)">
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2.5" y="2.5" width="11" height="11" rx="2.6"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/capsule/app.js"></script>
+</body>
+</html>

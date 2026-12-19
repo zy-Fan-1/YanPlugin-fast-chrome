@@ -1,0 +1,240 @@
+/* Fast Chrome v3.0 — Yan Agent Sidebar Panel (zero in-window capsule clutter) */
+
+.fc-panel {
+  padding: 14px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-primary, inherit);
+}
+
+.fc-card {
+  border-radius: 14px;
+  padding: 12px 13px;
+  background: var(--bg-secondary, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fc-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fc-sub-actions {
+  display: flex;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color, rgba(127, 127, 127, 0.14));
+}
+
+.fc-link-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  font-size: 11.5px;
+  padding: 0;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+.fc-link-btn:hover {
+  opacity: 1;
+}
+
+.fc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.fc-badge i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+  display: inline-block;
+  flex: none;
+}
+
+.fc-badge.is-ok i {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.65);
+}
+
+.fc-badge.is-warn i {
+  background: #f59e0b;
+}
+
+.fc-mini-btn {
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.25));
+  background: var(--bg-primary, rgba(255, 255, 255, 0.06));
+  color: inherit;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.fc-mini-btn:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.fc-tab-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color, rgba(127, 127, 127, 0.14));
+}
+
+.fc-tab-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fc-tab-url {
+  font-size: 11.5px;
+  opacity: 0.62;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fc-row-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fc-row-label span {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fc-row-label small {
+  font-size: 11.5px;
+  opacity: 0.62;
+}
+
+.fc-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(148, 163, 184, 0.35);
+  cursor: pointer;
+  flex: none;
+  transition: background 160ms ease;
+}
+
+.fc-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 160ms ease;
+}
+
+.fc-switch[aria-checked="true"] {
+  background: #0ea5e9;
+}
+
+.fc-switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+.fc-select {
+  border-radius: 8px;
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.24));
+  background: var(--bg-primary, transparent);
+  color: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  outline: none;
+}
+
+.fc-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.fc-btn-danger {
+  flex: 1;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(244, 63, 94, 0.14);
+  color: #f43f5e;
+  border: 1px solid rgba(244, 63, 94, 0.32);
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.fc-btn-danger:hover {
+  background: rgba(244, 63, 94, 0.22);
+}
+
+.fc-hint {
+  font-size: 11.5px;
+  opacity: 0.58;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.fc-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 9981;
+  padding: 7px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(15, 23, 42, 0.9);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.fc-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.fc-toast.is-err {
+  background: rgba(159, 18, 57, 0.92);
+  border-color: rgba(251, 113, 133, 0.5);
+}

@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "fast-chrome",
+  "name": "Fast Chrome",
+  "version": "3.0.0",
+  "description": "高速 Chrome CDP 浏览器控制插件：零依赖直连隔离 Chrome，批处理自愈、后台预热快照、视口优先与无锁多标签并发；已与独立桌面灵动胶囊彻底解耦。",
+  "author": "local",
+  "license": "MIT",
+  "instructions": "instructions.md",
+  "platforms": [
+    "win32"
+  ],
+  "skills": [
+    {
+      "id": "fast-chrome",
+      "name": "fast-chrome",
+      "description": "用 Fast Chrome 高速操控本机隔离 Chrome：适合需要登录态、填表、批量抓取与多标签并发的网页任务；优先单轮 batch、eval 与 tabs open_many。",
+      "path": "skills/fast-chrome/SKILL.md"
+    }
+  ],
+  "resources": [],
+  "mcpServers": [
+    {
+      "id": "fast-chrome",
+      "type": "local",
+      "command": "node",
+      "args": [
+        "${pluginRoot}/mcp/server.mjs"
+      ],
+      "headers": {},
+      "env": {},
+      "timeoutMs": 60000
+    }
+  ],
+  "configuration": {},
+  "environment": [],
+  "requiredCommands": [
+    "node"
+  ]
+}

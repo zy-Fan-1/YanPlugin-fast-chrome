@@ -1,0 +1,17 @@
+{
+  "name": "fast-chrome",
+  "version": "3.0.0",
+  "description": "Fast Chrome v3.0.0: Decoupled Windows always-on-top glass dynamic capsule + 19222 bridge daemon + zero-conflict CDP MCP server + Yan Agent session router extension",
+  "type": "module",
+  "scripts": {
+    "start:mcp": "node mcp/server.mjs",
+    "start:daemon": "node daemon/bridge-server.mjs",
+    "build:capsule": "cargo build --release --manifest-path capsule/Cargo.toml",
+    "test": "node mcp/test-smoke.mjs",
+    "sync:yan": "node scripts/sync-to-yan.mjs",
+    "pack:plugin": "node scripts/pack-plugin.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

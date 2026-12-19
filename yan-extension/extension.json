@@ -1,0 +1,11 @@
+{
+  "id": "fast-chrome-capsule",
+  "name": "Fast Chrome",
+  "version": "3.0.0",
+  "description": "Fast Chrome v3.0 后台会话路由与精简设置面板：配合独立真透明桌面灵动胶囊使用，零窗口遮挡、支持多会话钉选路由与一键启动。",
+  "main": "index.js",
+  "styles": "index.css",
+  "icon": "<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"6.5\" width=\"19\" height=\"11\" rx=\"5.5\"/><circle cx=\"8.5\" cy=\"12\" r=\"2\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M13 12h4.5\" stroke-linecap=\"round\"/></svg>",
+  "order": 42,
+  "enabled": true
+}

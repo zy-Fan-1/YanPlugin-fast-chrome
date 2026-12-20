@@ -52,10 +52,10 @@
   let toastTimer = null;
   let edgeDimTimer = null;
   let blurCloseTimer = null;
-  let lastReportedSize = '';
   let lastActiveState = false;
   let lastSessionsSig = '';
-  let lastScreenAnchor = 'bottom';
+  let lastHitSig = '';
+  let hitSyncTimer = null;
 
   // ── Native IPC Bridge ──
   function ipcSend(payload) {
@@ -135,66 +135,121 @@
   });
   stage.addEventListener('pointerleave', () => resetEdgeDim());
 
-  // ── Window Resize & Focus Coordination ──
-  function computeDropdownHeight() {
-    const itemCount = state.sessions.length + 1; // +1 for auto-follow option
-    const est = itemCount * 28 + 20;
-    return Math.min(196, Math.max(66, est));
-  }
-
+  // ── Fixed-Canvas Hit-Region Reporting (Click-Through Outside Capsule) ──
   function updateDropDirection() {
     if (!state.dropdownOpen) {
       state.dropUp = false;
       return;
     }
-    const needBelow = computeDropdownHeight() + 92;
+    const needBelow = 248; // session bar + dropdown + breathing margin
     const availBottom = (window.screen?.availTop || 0) + (window.screen?.availHeight || window.screen?.height || 900);
-    const spaceBelow = availBottom - (window.screenY || 0);
+    const pillCenterY = (window.screenY || 0) + (window.innerHeight || 520) / 2;
+    const spaceBelow = availBottom - pillCenterY;
     state.dropUp = spaceBelow > 0 && spaceBelow < needBelow;
   }
 
-  function computeTargetSize(effMode = computeEffectiveMode()) {
-    let w = 104;
-    let h = 46;
-    if (effMode === 'live') {
-      w = 256;
-      h = 50;
-    } else if (effMode === 'command') {
-      w = 370;
-      const showSess = shouldShowSessionBar();
-      h = showSess ? 89 : 58;
-      if (showSess && state.dropdownOpen) {
-        h += computeDropdownHeight() + 7;
+  function pushHitRects() {
+    const rects = [];
+    const addEl = (el) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 1 && r.height > 1) {
+        rects.push({
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+        });
       }
-    }
+    };
 
-    if (state.menuOpen) {
-      w = Math.max(w, 250);
-      h += 34;
+    const effMode = computeEffectiveMode();
+    if (effMode === 'command') {
+      rects.push({ x: 16, y: (window.innerHeight || 520) / 2 - 24, w: 352, h: 48 });
+      if (shouldShowSessionBar()) {
+        addEl(sessionBar);
+        if (state.dropdownOpen) addEl(sessionDropdown);
+      }
+    } else {
+      addEl(pill);
     }
-    if (state.toastText) {
-      w = Math.max(w, 260);
-      h += 32;
+    if (state.menuOpen) addEl(ctxMenu);
+
+    const sig = JSON.stringify(rects);
+    if (sig !== lastHitSig) {
+      lastHitSig = sig;
+      ipcSend({ type: 'hit_rects', rects });
     }
-    return { w, h };
   }
 
-  function syncNativeWindow(effMode = computeEffectiveMode()) {
-    const { w, h } = computeTargetSize(effMode);
-    const anchor = effMode === 'command' && !state.dropUp && !state.menuOpen && !state.toastText
-      ? 'top'
-      : 'bottom';
-    const key = `${w}x${h}:${effMode}:${anchor}`;
-    if (key !== lastReportedSize) {
-      lastReportedSize = key;
-      lastScreenAnchor = anchor;
-      ipcSend({ type: 'resize', width: w, height: h, mode: effMode, anchor });
-    }
+  function scheduleHitRects() {
+    pushHitRects();
+    if (hitSyncTimer) clearTimeout(hitSyncTimer);
+    hitSyncTimer = setTimeout(() => {
+      hitSyncTimer = null;
+      pushHitRects();
+    }, 340);
+  }
+
+  function syncFocus(effMode) {
     const wantActive = effMode === 'command' || state.menuOpen;
     if (wantActive !== lastActiveState) {
       lastActiveState = wantActive;
       ipcSend({ type: wantActive ? 'activate' : 'deactivate' });
     }
+  }
+
+  function applyVisualDom(effMode, orbState, hasText, showSessions) {
+    stage.dataset.mode = effMode;
+    stage.dataset.orb = orbState;
+    stage.classList.toggle('is-running', isBusy() || state.listening);
+    stage.classList.toggle('show-sessions', showSessions);
+    stage.classList.toggle('dropdown-open', showSessions && state.dropdownOpen);
+    stage.classList.toggle('drop-up', showSessions && state.dropdownOpen && state.dropUp);
+    stage.classList.toggle('menu-open', state.menuOpen);
+
+    statusLabel.textContent = computeLabel();
+
+    actionBtn.setAttribute('aria-pressed', state.listening ? 'true' : 'false');
+    actionBtn.classList.toggle('is-send', hasText && !state.listening);
+    actionBtn.title = state.listening
+      ? '关闭语音'
+      : hasText
+        ? '发送指令 (Enter)'
+        : `语音指令 (${state.hotkey})`;
+
+    cmdInput.placeholder = state.voiceStarting
+      ? '正在准备麦克风…'
+      : state.listening
+        ? '正在聆听… 说「停止」可急停'
+        : `输入指令… (${state.hotkey})`;
+
+    const target = getTargetSession();
+    sessionName.textContent = target ? target.title : '当前会话';
+    if (sessionProject) {
+      if (target && target.project) {
+        sessionProject.textContent = target.project;
+        sessionProject.hidden = false;
+      } else {
+        sessionProject.textContent = '';
+        sessionProject.hidden = true;
+      }
+    }
+    if (sessionToggleBtn) {
+      sessionToggleBtn.setAttribute('aria-expanded', showSessions && state.dropdownOpen ? 'true' : 'false');
+    }
+    pinBtn.setAttribute('aria-pressed', state.pinnedSessionId ? 'true' : 'false');
+    pinBtn.title = state.pinnedSessionId ? '已钉选此会话，点击取消锁定' : '钉选锁定此会话';
+    if (sessionDock) sessionDock.setAttribute('aria-hidden', showSessions ? 'false' : 'true');
+    if (sessionDropdown) {
+      sessionDropdown.setAttribute('aria-hidden', showSessions && state.dropdownOpen ? 'false' : 'true');
+      if (showSessions && state.dropdownOpen) renderSessionDropdown();
+    }
+    ctxMenu.setAttribute('aria-hidden', state.menuOpen ? 'false' : 'true');
+
+    microToast.textContent = state.toastText;
+    microToast.classList.toggle('show', Boolean(state.toastText));
+    microToast.classList.toggle('is-err', state.toastErr);
   }
 
   // ── Derived Helpers ──
@@ -330,64 +385,17 @@
 
   function render() {
     const effMode = computeEffectiveMode();
+    const prevMode = stage.dataset.mode;
     const orbState = computeOrbState();
     const hasText = Boolean(cmdInput.value.trim());
     const showSessions = effMode === 'command' && shouldShowSessionBar();
     if (!showSessions && state.dropdownOpen) state.dropdownOpen = false;
     updateDropDirection();
 
-    stage.dataset.mode = effMode;
-    stage.dataset.orb = orbState;
-    stage.classList.toggle('is-running', isBusy() || state.listening);
-    stage.classList.toggle('show-sessions', showSessions);
-    stage.classList.toggle('dropdown-open', showSessions && state.dropdownOpen);
-    stage.classList.toggle('drop-up', showSessions && state.dropdownOpen && state.dropUp);
-    stage.classList.toggle('menu-open', state.menuOpen);
-
-    statusLabel.textContent = computeLabel();
-
-    actionBtn.setAttribute('aria-pressed', state.listening ? 'true' : 'false');
-    actionBtn.classList.toggle('is-send', hasText && !state.listening);
-    actionBtn.title = state.listening
-      ? '关闭语音'
-      : hasText
-        ? '发送指令 (Enter)'
-        : `语音指令 (${state.hotkey})`;
-
-    cmdInput.placeholder = state.voiceStarting
-      ? '正在准备麦克风…'
-      : state.listening
-        ? '正在聆听… 说「停止」可急停'
-        : `输入指令… (${state.hotkey})`;
-
-    const target = getTargetSession();
-    sessionName.textContent = target ? target.title : '当前会话';
-    if (sessionProject) {
-      if (target && target.project) {
-        sessionProject.textContent = target.project;
-        sessionProject.hidden = false;
-      } else {
-        sessionProject.textContent = '';
-        sessionProject.hidden = true;
-      }
-    }
-    if (sessionToggleBtn) {
-      sessionToggleBtn.setAttribute('aria-expanded', showSessions && state.dropdownOpen ? 'true' : 'false');
-    }
-    pinBtn.setAttribute('aria-pressed', state.pinnedSessionId ? 'true' : 'false');
-    pinBtn.title = state.pinnedSessionId ? '已钉选此会话，点击取消锁定' : '钉选锁定此会话';
-    if (sessionDock) sessionDock.setAttribute('aria-hidden', showSessions ? 'false' : 'true');
-    if (sessionDropdown) {
-      sessionDropdown.setAttribute('aria-hidden', showSessions && state.dropdownOpen ? 'false' : 'true');
-      if (showSessions && state.dropdownOpen) renderSessionDropdown();
-    }
-    ctxMenu.setAttribute('aria-hidden', state.menuOpen ? 'false' : 'true');
-
-    microToast.textContent = state.toastText;
-    microToast.classList.toggle('show', Boolean(state.toastText));
-    microToast.classList.toggle('is-err', state.toastErr);
-
-    syncNativeWindow(effMode);
+    stage.classList.toggle('is-shrinking', prevMode === 'command' && effMode !== 'command');
+    applyVisualDom(effMode, orbState, hasText, showSessions);
+    syncFocus(effMode);
+    scheduleHitRects();
     resetEdgeDim();
   }
 
@@ -401,12 +409,12 @@
     state.mode = 'command';
     render();
     if (focusInput) {
-      setTimeout(() => {
+      requestAnimationFrame(() => {
         try {
           cmdInput.focus();
           cmdInput.select();
         } catch {}
-      }, 60);
+      });
     }
   }
 

@@ -7,6 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,9 +18,15 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebContext, WebViewBuilder};
 
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, POINT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_SPACE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetMessageW, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, WM_HOTKEY, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 extern "system" {
@@ -29,16 +36,18 @@ extern "system" {
         lp_name: *const u16,
     ) -> isize;
 }
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    GWL_EXSTYLE, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    WM_HOTKEY, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-};
 
 const BRIDGE_PORT: u16 = 19222;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HOTKEY_ID: i32 = 0xFC30;
-const EDGE_THRESHOLD_PX: i32 = 20;
+const EDGE_THRESHOLD_PX: i32 = 18;
+
+// Fixed transparent canvas eliminates all Win32/WebView2 resize flicker permanently.
+// The pill stays anchored at the exact center (CANVAS_W/2, CANVAS_H/2) in all modes.
+const CANVAS_W: f64 = 384.0;
+const CANVAS_H: f64 = 520.0;
+const PILL_IDLE_HALF_W: f64 = 45.0;
+const PILL_IDLE_HALF_H: f64 = 20.0;
 
 #[derive(Debug, Clone)]
 enum UserEvent {
@@ -47,16 +56,18 @@ enum UserEvent {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct HitRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum IpcMessage {
     StartDrag,
-    Resize {
-        width: f64,
-        height: f64,
-        #[allow(dead_code)]
-        mode: Option<String>,
-        anchor: Option<String>,
-    },
+    HitRects { rects: Vec<HitRect> },
     Activate,
     Deactivate,
     Hide,
@@ -67,10 +78,23 @@ enum IpcMessage {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SavedState {
+    center_x: Option<i32>,
+    center_y: Option<i32>,
+    // Legacy migration fields
     anchor_right: Option<i32>,
     anchor_bottom: Option<i32>,
     monitor_x: Option<i32>,
     monitor_y: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+struct HitState {
+    win_x: i32,
+    win_y: i32,
+    scale: f64,
+    visible: bool,
+    force_interactive: bool,
+    rects: Vec<(i32, i32, i32, i32)>, // physical relative (left, top, right, bottom)
 }
 
 fn wide_str(s: &str) -> Vec<u16> {
@@ -192,7 +216,6 @@ fn acquire_single_instance() -> bool {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return false;
         }
-        // Keep handle alive for process lifetime
         true
     }
 }
@@ -200,11 +223,26 @@ fn acquire_single_instance() -> bool {
 fn set_no_activate(hwnd: HWND, no_activate: bool) {
     unsafe {
         let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let mut next = cur | (WS_EX_TOOLWINDOW as isize);
+        let mut next = cur | (WS_EX_TOOLWINDOW as isize) | (WS_EX_LAYERED as isize);
         if no_activate {
             next |= WS_EX_NOACTIVATE as isize;
         } else {
             next &= !(WS_EX_NOACTIVATE as isize);
+        }
+        if next != cur {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+}
+
+fn set_click_through(hwnd: HWND, pass_through: bool) {
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let mut next = cur | (WS_EX_LAYERED as isize) | (WS_EX_TOOLWINDOW as isize);
+        if pass_through {
+            next |= WS_EX_TRANSPARENT as isize;
+        } else {
+            next &= !(WS_EX_TRANSPARENT as isize);
         }
         if next != cur {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
@@ -231,32 +269,45 @@ fn default_bottom_right_position(window: &Window, win_size: PhysicalSize<u32>) -
         let m_pos = monitor.position();
         let m_size = monitor.size();
         let scale = monitor.scale_factor();
-        let margin_x = (20.0 * scale) as i32;
-        let margin_y = (58.0 * scale) as i32;
-        let x = m_pos.x + (m_size.width as i32) - (win_size.width as i32) - margin_x;
-        let y = m_pos.y + (m_size.height as i32) - (win_size.height as i32) - margin_y;
-        return PhysicalPosition::new(x, y);
+        let pill_center_x = m_pos.x + m_size.width as i32 - ((28.0 + PILL_IDLE_HALF_W) * scale).round() as i32;
+        let pill_center_y = m_pos.y + m_size.height as i32 - ((56.0 + PILL_IDLE_HALF_H) * scale).round() as i32;
+        return PhysicalPosition::new(
+            pill_center_x - (win_size.width as i32) / 2,
+            pill_center_y - (win_size.height as i32) / 2,
+        );
     }
-    PhysicalPosition::new(1000, 620)
+    PhysicalPosition::new(900, 420)
 }
 
-fn clamp_to_monitor(
+fn clamp_pill_center_to_monitor(
     window: &Window,
-    pos: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
+    win_pos: PhysicalPosition<i32>,
+    win_size: PhysicalSize<u32>,
 ) -> PhysicalPosition<i32> {
+    // Allow transparent canvas margin to overhang screen edges so the visible pill can dock flush.
     if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
         let m_pos = monitor.position();
         let m_size = monitor.size();
-        let min_x = m_pos.x - 6;
-        let min_y = m_pos.y;
-        let max_x = m_pos.x + (m_size.width as i32) - (size.width as i32) + 6;
-        let max_y = m_pos.y + (m_size.height as i32) - (size.height as i32) + 6;
-        let x = pos.x.clamp(min_x, max_x.max(min_x));
-        let y = pos.y.clamp(min_y, max_y.max(min_y));
-        return PhysicalPosition::new(x, y);
+        let scale = monitor.scale_factor();
+        let half_w = (PILL_IDLE_HALF_W * scale).round() as i32;
+        let half_h = (PILL_IDLE_HALF_H * scale).round() as i32;
+
+        let cx = win_pos.x + (win_size.width as i32) / 2;
+        let cy = win_pos.y + (win_size.height as i32) / 2;
+
+        let min_cx = m_pos.x + half_w;
+        let max_cx = m_pos.x + m_size.width as i32 - half_w;
+        let min_cy = m_pos.y + half_h;
+        let max_cy = m_pos.y + m_size.height as i32 - half_h;
+
+        let clamped_cx = cx.clamp(min_cx, max_cx.max(min_cx));
+        let clamped_cy = cy.clamp(min_cy, max_cy.max(min_cy));
+        return PhysicalPosition::new(
+            clamped_cx - (win_size.width as i32) / 2,
+            clamped_cy - (win_size.height as i32) / 2,
+        );
     }
-    pos
+    win_pos
 }
 
 fn is_edge_docked(window: &Window) -> bool {
@@ -265,12 +316,18 @@ fn is_edge_docked(window: &Window) -> bool {
     let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) else {
         return false;
     };
+    let scale = monitor.scale_factor();
+    let half_w = (PILL_IDLE_HALF_W * scale).round() as i32;
+    let half_h = (PILL_IDLE_HALF_H * scale).round() as i32;
+    let cx = pos.x + (size.width as i32) / 2;
+    let cy = pos.y + (size.height as i32) / 2;
     let m_pos = monitor.position();
     let m_size = monitor.size();
-    let dist_left = (pos.x - m_pos.x).abs();
-    let dist_right = ((m_pos.x + m_size.width as i32) - (pos.x + size.width as i32)).abs();
-    let dist_top = (pos.y - m_pos.y).abs();
-    let dist_bottom = ((m_pos.y + m_size.height as i32) - (pos.y + size.height as i32)).abs();
+
+    let dist_left = (cx - half_w - m_pos.x).abs();
+    let dist_right = ((m_pos.x + m_size.width as i32) - (cx + half_w)).abs();
+    let dist_top = (cy - half_h - m_pos.y).abs();
+    let dist_bottom = ((m_pos.y + m_size.height as i32) - (cy + half_h)).abs();
     dist_left <= EDGE_THRESHOLD_PX
         || dist_right <= EDGE_THRESHOLD_PX
         || dist_top <= EDGE_THRESHOLD_PX
@@ -281,8 +338,10 @@ fn persist_window_anchor(window: &Window) {
     if let Ok(pos) = window.outer_position() {
         let size = window.outer_size();
         let mut st = SavedState {
-            anchor_right: Some(pos.x + size.width as i32),
-            anchor_bottom: Some(pos.y + size.height as i32),
+            center_x: Some(pos.x + (size.width as i32) / 2),
+            center_y: Some(pos.y + (size.height as i32) / 2),
+            anchor_right: None,
+            anchor_bottom: None,
             monitor_x: None,
             monitor_y: None,
         };
@@ -294,10 +353,54 @@ fn persist_window_anchor(window: &Window) {
     }
 }
 
+fn default_idle_hit_rect(scale: f64) -> (i32, i32, i32, i32) {
+    let cx = (CANVAS_W * 0.5 * scale).round() as i32;
+    let cy = (CANVAS_H * 0.5 * scale).round() as i32;
+    let hw = ((PILL_IDLE_HALF_W + 6.0) * scale).round() as i32;
+    let hh = ((PILL_IDLE_HALF_H + 6.0) * scale).round() as i32;
+    (cx - hw, cy - hh, cx + hw, cy + hh)
+}
+
+fn spawn_hit_test_thread(hwnd_raw: isize, shared: Arc<Mutex<HitState>>) {
+    thread::spawn(move || {
+        let hwnd = hwnd_raw as HWND;
+        let mut last_pass_through: Option<bool> = None;
+        loop {
+            let pass_through = {
+                let st = shared.lock().unwrap();
+                if !st.visible {
+                    true
+                } else if st.force_interactive {
+                    false
+                } else {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let ok = unsafe { GetCursorPos(&mut pt) != 0 };
+                    if !ok {
+                        false
+                    } else {
+                        let rx = pt.x - st.win_x;
+                        let ry = pt.y - st.win_y;
+                        let hit = st
+                            .rects
+                            .iter()
+                            .any(|&(l, t, r, b)| rx >= l && rx <= r && ry >= t && ry <= b);
+                        !hit
+                    }
+                }
+            };
+
+            if last_pass_through != Some(pass_through) {
+                last_pass_through = Some(pass_through);
+                set_click_through(hwnd, pass_through);
+            }
+            thread::sleep(Duration::from_millis(16));
+        }
+    });
+}
+
 fn spawn_hotkey_thread(proxy: tao::event_loop::EventLoopProxy<UserEvent>) -> String {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     thread::spawn(move || unsafe {
-        // Primary: Alt + Space; Fallback: Ctrl + Shift + Space
         let mut chosen = String::new();
         if RegisterHotKey(std::ptr::null_mut(), HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE as u32) != 0 {
             chosen = "Alt+Space".to_string();
@@ -352,7 +455,7 @@ fn main() {
 
     let window = WindowBuilder::new()
         .with_title("Fast Chrome Capsule")
-        .with_inner_size(LogicalSize::new(104.0, 46.0))
+        .with_inner_size(LogicalSize::new(CANVAS_W, CANVAS_H))
         .with_transparent(true)
         .with_decorations(false)
         .with_undecorated_shadow(false)
@@ -366,21 +469,39 @@ fn main() {
     let hwnd = window.hwnd() as HWND;
     set_no_activate(hwnd, true);
 
-    // Restore position or place cleanly at bottom-right
-    let initial_size = window.outer_size();
+    let win_size = window.outer_size();
+    let scale = window.scale_factor();
     let saved = load_saved_state();
-    let initial_pos = match (saved.anchor_right, saved.anchor_bottom) {
-        (Some(ar), Some(ab)) => {
-            let candidate = PhysicalPosition::new(
-                ar - initial_size.width as i32,
-                ab - initial_size.height as i32,
-            );
-            clamp_to_monitor(&window, candidate, initial_size)
-        }
-        _ => default_bottom_right_position(&window, initial_size),
+    let initial_pos = if let (Some(cx), Some(cy)) = (saved.center_x, saved.center_y) {
+        let candidate = PhysicalPosition::new(
+            cx - (win_size.width as i32) / 2,
+            cy - (win_size.height as i32) / 2,
+        );
+        clamp_pill_center_to_monitor(&window, candidate, win_size)
+    } else if let (Some(ar), Some(ab)) = (saved.anchor_right, saved.anchor_bottom) {
+        let cx = ar - (PILL_IDLE_HALF_W * scale).round() as i32;
+        let cy = ab - (PILL_IDLE_HALF_H * scale).round() as i32;
+        let candidate = PhysicalPosition::new(
+            cx - (win_size.width as i32) / 2,
+            cy - (win_size.height as i32) / 2,
+        );
+        clamp_pill_center_to_monitor(&window, candidate, win_size)
+    } else {
+        default_bottom_right_position(&window, win_size)
     };
     window.set_outer_position(initial_pos);
     reassert_topmost(hwnd);
+
+    let cur_pos = window.outer_position().unwrap_or(initial_pos);
+    let hit_state = Arc::new(Mutex::new(HitState {
+        win_x: cur_pos.x,
+        win_y: cur_pos.y,
+        scale,
+        visible: true,
+        force_interactive: false,
+        rects: vec![default_idle_hit_rect(scale)],
+    }));
+    spawn_hit_test_thread(hwnd as isize, hit_state.clone());
 
     let mut web_context = WebContext::new(Some(app_data_dir().join("WebView2")));
     let ipc_proxy = proxy.clone();
@@ -407,7 +528,6 @@ fn main() {
 
     let mut last_docked = is_edge_docked(&window);
     let mut last_move_save = Instant::now();
-    let mut is_resizing_programmatically = false;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -415,6 +535,12 @@ fn main() {
         match event {
             Event::UserEvent(UserEvent::HotkeyPressed) => {
                 window.set_visible(true);
+                {
+                    let mut st = hit_state.lock().unwrap();
+                    st.visible = true;
+                    st.force_interactive = true;
+                }
+                set_click_through(hwnd, false);
                 set_no_activate(hwnd, false);
                 unsafe {
                     SetForegroundWindow(hwnd);
@@ -424,38 +550,52 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Ipc(msg)) => match msg {
                 IpcMessage::StartDrag => {
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.force_interactive = true;
+                    }
+                    set_click_through(hwnd, false);
                     let _ = window.drag_window();
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        if let Ok(p) = window.outer_position() {
+                            st.win_x = p.x;
+                            st.win_y = p.y;
+                        }
+                        st.force_interactive = false;
+                    }
                 }
-                IpcMessage::Resize { width, height, anchor, .. } => {
-                    let scale = window.scale_factor();
-                    let new_w = (width.clamp(104.0, 560.0) * scale).round() as u32;
-                    let new_h = (height.clamp(46.0, 380.0) * scale).round() as u32;
-                    let old_pos = window.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
-                    let old_size = window.outer_size();
-
-                    let anchor_top = matches!(anchor.as_deref(), Some("top"));
-                    let anchor_right = old_pos.x + old_size.width as i32;
-                    let next_x = anchor_right - new_w as i32;
-                    let next_y = if anchor_top {
-                        old_pos.y
-                    } else {
-                        let anchor_bottom = old_pos.y + old_size.height as i32;
-                        anchor_bottom - new_h as i32
-                    };
-
-                    let target_pos = clamp_to_monitor(
-                        &window,
-                        PhysicalPosition::new(next_x, next_y),
-                        PhysicalSize::new(new_w, new_h),
-                    );
-
-                    is_resizing_programmatically = true;
-                    window.set_inner_size(PhysicalSize::new(new_w, new_h));
-                    window.set_outer_position(target_pos);
-                    reassert_topmost(hwnd);
-                    is_resizing_programmatically = false;
+                IpcMessage::HitRects { rects } => {
+                    let s = window.scale_factor();
+                    let pad = (6.0 * s).round() as i32;
+                    let mut phys: Vec<(i32, i32, i32, i32)> = rects
+                        .into_iter()
+                        .filter(|r| r.w > 1.0 && r.h > 1.0)
+                        .map(|r| {
+                            let l = (r.x * s).floor() as i32 - pad;
+                            let t = (r.y * s).floor() as i32 - pad;
+                            let rr = ((r.x + r.w) * s).ceil() as i32 + pad;
+                            let b = ((r.y + r.h) * s).ceil() as i32 + pad;
+                            (l, t, rr, b)
+                        })
+                        .collect();
+                    if phys.is_empty() {
+                        phys.push(default_idle_hit_rect(s));
+                    }
+                    let mut st = hit_state.lock().unwrap();
+                    st.scale = s;
+                    st.rects = phys;
+                    if let Ok(p) = window.outer_position() {
+                        st.win_x = p.x;
+                        st.win_y = p.y;
+                    }
                 }
                 IpcMessage::Activate => {
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.force_interactive = true;
+                    }
+                    set_click_through(hwnd, false);
                     set_no_activate(hwnd, false);
                     unsafe {
                         SetForegroundWindow(hwnd);
@@ -463,13 +603,26 @@ fn main() {
                     window.set_focus();
                 }
                 IpcMessage::Deactivate => {
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.force_interactive = false;
+                    }
                     set_no_activate(hwnd, true);
                     reassert_topmost(hwnd);
                 }
                 IpcMessage::Hide => {
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.visible = false;
+                        st.force_interactive = false;
+                    }
                     window.set_visible(false);
                 }
                 IpcMessage::Show => {
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.visible = true;
+                    }
                     window.set_visible(true);
                     reassert_topmost(hwnd);
                 }
@@ -478,6 +631,12 @@ fn main() {
                     let pos = default_bottom_right_position(&window, size);
                     window.set_visible(true);
                     window.set_outer_position(pos);
+                    {
+                        let mut st = hit_state.lock().unwrap();
+                        st.visible = true;
+                        st.win_x = pos.x;
+                        st.win_y = pos.y;
+                    }
                     reassert_topmost(hwnd);
                     persist_window_anchor(&window);
                 }
@@ -486,21 +645,24 @@ fn main() {
                 }
             },
             Event::WindowEvent {
-                event: WindowEvent::Moved(_),
+                event: WindowEvent::Moved(pos),
                 ..
             } => {
-                if !is_resizing_programmatically {
-                    if last_move_save.elapsed() > Duration::from_millis(120) {
-                        persist_window_anchor(&window);
-                        last_move_save = Instant::now();
-                    }
-                    let docked = is_edge_docked(&window);
-                    if docked != last_docked {
-                        last_docked = docked;
-                        let _ = webview.evaluate_script(&format!(
-                            "window.__fcSetEdgeDocked && window.__fcSetEdgeDocked({docked});"
-                        ));
-                    }
+                {
+                    let mut st = hit_state.lock().unwrap();
+                    st.win_x = pos.x;
+                    st.win_y = pos.y;
+                }
+                if last_move_save.elapsed() > Duration::from_millis(120) {
+                    persist_window_anchor(&window);
+                    last_move_save = Instant::now();
+                }
+                let docked = is_edge_docked(&window);
+                if docked != last_docked {
+                    last_docked = docked;
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__fcSetEdgeDocked && window.__fcSetEdgeDocked({docked});"
+                    ));
                 }
             }
             Event::WindowEvent {

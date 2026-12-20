@@ -20,7 +20,7 @@ const YAN_PROXY_HTML = join(__dirname, 'yan-proxy.html');
 const VOICE_WORKER_PS1 = join(__dirname, 'voice-worker.ps1');
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
-const VERSION = '3.0.3';
+const VERSION = '3.0.4';
 
 const state = {
   cdpAlive: false,

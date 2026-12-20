@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "YanPlugin-fast-chrome",
   "name": "Fast Chrome",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "description": "高速 Chrome CDP 浏览器控制插件：零依赖直连隔离 Chrome，批处理自愈、后台预热快照、视口优先与无锁多标签并发；已与独立桌面灵动胶囊彻底解耦。",
   "author": "zy-Fan-1",
   "license": "MIT",

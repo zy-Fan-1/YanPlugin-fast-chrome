@@ -2,6 +2,8 @@
 
 :root {
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-quart: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
 
@@ -93,12 +95,7 @@ html, body {
   position: relative;
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 5px 6px 6px;
-  gap: 6px;
+  pointer-events: none;
   transition: opacity 260ms var(--ease-spring);
 }
 
@@ -112,7 +109,7 @@ html, body {
 }
 
 .stage.drop-up {
-  justify-content: flex-end;
+  /* handled via absolute anchoring of .session-dock */
 }
 
 .stage.is-edge-dim {
@@ -123,42 +120,55 @@ html, body {
 }
 
 /* ── Main Liquid Aurora Glass Capsule ── */
+/* Note: backdrop-filter is omitted intentionally because WebView2 transparent windows
+   cannot sample desktop pixels behind them, while per-frame blur causes severe jank. */
 .pill {
-  position: relative;
+  position: absolute;
+  left: 50%;
+  top: 50%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 7px;
   height: 34px;
   width: 82px;
+  flex: none;
   padding: 0 7px 0 9px;
   border-radius: 999px;
   background: var(--glass-bg);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
   border: 0;
   box-shadow: var(--glass-shadow);
   color: var(--text-main);
   cursor: grab;
+  pointer-events: auto;
   overflow: hidden;
-  transform: translateY(0);
+  transform: translate3d(-50%, -50%, 0);
+  will-change: width, height, transform;
   transition:
-    width 280ms var(--ease-spring),
-    height 260ms var(--ease-spring),
-    padding 240ms var(--ease-spring),
-    gap 220ms var(--ease-spring),
-    box-shadow 260ms ease,
+    width 320ms var(--ease-spring),
+    height 290ms var(--ease-spring),
+    padding 280ms var(--ease-spring),
+    gap 240ms var(--ease-spring),
     transform 220ms var(--ease-spring);
+}
+
+.stage.is-shrinking .pill {
+  transition:
+    width 220ms var(--ease-in-out),
+    height 210ms var(--ease-in-out),
+    padding 200ms var(--ease-in-out),
+    gap 180ms var(--ease-in-out),
+    transform 200ms var(--ease-in-out);
 }
 
 .pill:hover {
   box-shadow: var(--glass-shadow-hover);
-  transform: translateY(-1px);
+  transform: translate3d(-50%, calc(-50% - 1px), 0);
 }
 
 .pill:active {
   cursor: grabbing;
-  transform: translateY(0) scale(0.985);
+  transform: translate3d(-50%, -50%, 0) scale(0.985);
 }
 
 /* 1px gradient hairline glass rim */
@@ -411,6 +421,11 @@ html[data-theme="light"] .orb-halo {
   text-overflow: ellipsis;
 }
 
+.stage[data-mode="idle"] .pill,
+.stage[data-mode="live"] .pill {
+  flex: none;
+}
+
 .stage[data-mode="idle"] .status-label,
 .stage[data-mode="command"] .status-label {
   display: none;
@@ -420,9 +435,10 @@ html[data-theme="light"] .orb-halo {
 .cmd-input {
   position: relative;
   z-index: 1;
-  display: none;
+  display: block;
   flex: 1;
   min-width: 0;
+  width: 0;
   height: 32px;
   border: 0;
   outline: 0;
@@ -432,9 +448,12 @@ html[data-theme="light"] .orb-halo {
   font-size: 13.5px;
   font-weight: 450;
   line-height: 32px;
-  padding: 0 2px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
   caret-color: var(--caret);
   user-select: text;
+  transition: opacity 120ms ease, padding 160ms var(--ease-out-quart);
 }
 
 .cmd-input::placeholder {
@@ -442,7 +461,17 @@ html[data-theme="light"] .orb-halo {
 }
 
 .stage[data-mode="command"] .cmd-input {
-  display: block;
+  padding: 0 2px;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 190ms var(--ease-out-quart) 80ms, padding 180ms var(--ease-out-quart);
+}
+
+.stage[data-mode="idle"] .cmd-input,
+.stage[data-mode="live"] .cmd-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* ── Controls ── */
@@ -642,24 +671,47 @@ html[data-theme="light"] .orb-halo {
 .wave i:nth-child(4) { animation-delay: 0.36s; }
 .wave i:nth-child(5) { animation-delay: 0.48s; }
 
-/* ── Session Routing Micro Bar & Dropdown (below pill) ── */
+/* ── Session Routing Micro Bar & Dropdown (anchored cleanly outside pill) ── */
 .session-dock {
-  display: none;
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 29px);
+  display: flex;
   flex-direction: column;
   align-items: center;
-  width: 100%;
-  max-width: 356px;
+  width: 356px;
   gap: 5px;
   flex: none;
+  opacity: 0;
+  transform: translate3d(-50%, -6px, 0) scale(0.96);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 130ms var(--ease-in-out),
+    transform 150ms var(--ease-in-out),
+    visibility 0s linear 150ms;
 }
 
 .stage[data-mode="command"].show-sessions .session-dock {
-  display: flex;
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity 200ms var(--ease-spring) 80ms,
+    transform 260ms var(--ease-spring) 60ms,
+    visibility 0s linear 0s;
 }
 
 .stage.drop-up .session-dock {
-  order: -1;
+  top: auto;
+  bottom: calc(50% + 29px);
   flex-direction: column-reverse;
+  transform: translate3d(-50%, 6px, 0) scale(0.96);
+}
+
+.stage[data-mode="command"].show-sessions.drop-up .session-dock {
+  transform: translate3d(-50%, 0, 0) scale(1);
 }
 
 .session-bar {
@@ -670,12 +722,9 @@ html[data-theme="light"] .orb-halo {
   padding: 0 3px 0 4px;
   border-radius: 999px;
   background: var(--chip-bg);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
   border: 1px solid var(--chip-border);
   box-shadow: none;
   max-width: 352px;
-  animation: floatDown 170ms var(--ease-spring);
 }
 
 .session-chip {
@@ -779,7 +828,7 @@ html[data-theme="light"] .orb-halo {
 }
 
 .session-dropdown {
-  display: none;
+  display: flex;
   flex-direction: column;
   width: 100%;
   max-width: 344px;
@@ -791,19 +840,38 @@ html[data-theme="light"] .orb-halo {
   border-radius: 14px;
   background: var(--chip-bg);
   background-clip: padding-box;
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
   border: 1px solid var(--chip-border);
   box-shadow: none;
-  animation: floatDown 160ms var(--ease-spring);
+  opacity: 0;
+  transform-origin: top center;
+  transform: translate3d(0, -8px, 0) scale(0.96);
+  pointer-events: none;
+  visibility: hidden;
+  will-change: transform, opacity;
+  transition:
+    opacity 130ms var(--ease-in-out),
+    transform 150ms var(--ease-in-out),
+    visibility 0s linear 150ms;
 }
 
 .stage.dropdown-open .session-dropdown {
-  display: flex;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity 190ms var(--ease-out-quart),
+    transform 240ms var(--ease-out-quart),
+    visibility 0s linear 0s;
 }
 
 .stage.drop-up .session-dropdown {
-  animation-name: floatUp;
+  transform-origin: bottom center;
+  transform: translate3d(0, 8px, 0) scale(0.96);
+}
+
+.stage.drop-up.dropdown-open .session-dropdown {
+  transform: translate3d(0, 0, 0) scale(1);
 }
 
 .session-dropdown::-webkit-scrollbar {
@@ -928,22 +996,41 @@ html[data-theme="light"] .orb-halo {
 
 /* ── Inline Glass Context Menu ── */
 .ctx-menu {
-  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 26px);
+  transform: translate3d(-50%, 6px, 0) scale(0.96);
+  display: inline-flex;
   align-items: center;
   gap: 2px;
   height: 28px;
   padding: 0 5px;
   border-radius: 999px;
   background: var(--chip-bg);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid var(--chip-border);
   box-shadow: none;
-  animation: floatUp 160ms var(--ease-spring);
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 120ms ease,
+    transform 140ms ease,
+    visibility 0s linear 140ms;
+}
+
+.stage[data-mode="command"] .ctx-menu {
+  bottom: calc(50% + 31px);
 }
 
 .stage.menu-open .ctx-menu {
-  display: inline-flex;
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity 170ms var(--ease-spring),
+    transform 200ms var(--ease-spring),
+    visibility 0s linear 0s;
 }
 
 .ctx-item {
@@ -979,15 +1066,17 @@ html[data-theme="light"] .orb-halo {
 
 /* ── Micro Toast ── */
 .micro-toast {
-  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 26px);
+  transform: translate3d(-50%, 6px, 0) scale(0.96);
+  display: block;
   padding: 4px 11px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-main);
   background: var(--glass-bg-subtle);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--chip-border);
   box-shadow: none;
   max-width: 310px;
@@ -995,11 +1084,30 @@ html[data-theme="light"] .orb-halo {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  animation: floatUp 160ms var(--ease-spring);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 140ms ease,
+    transform 160ms ease,
+    visibility 0s linear 160ms;
+}
+
+.stage[data-mode="command"] .micro-toast {
+  bottom: calc(50% + 31px);
+}
+
+.stage.menu-open .micro-toast {
+  bottom: calc(50% + 66px);
 }
 
 .micro-toast.show {
-  display: block;
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  visibility: visible;
+  transition:
+    opacity 170ms var(--ease-spring),
+    transform 210ms var(--ease-spring),
+    visibility 0s linear 0s;
 }
 .micro-toast.is-err {
   color: #fda4af;

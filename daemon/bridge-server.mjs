@@ -7,6 +7,7 @@ import {
   CDP_PORT,
   abortAllActivePages,
   ensureChromeRunning,
+  focusChromeWindow,
   getActiveTabSnapshot,
   isCdpAlive,
 } from '../mcp/cdp.mjs';
@@ -19,7 +20,7 @@ const YAN_PROXY_HTML = join(__dirname, 'yan-proxy.html');
 const VOICE_WORKER_PS1 = join(__dirname, 'voice-worker.ps1');
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
-const VERSION = '3.0.2';
+const VERSION = '3.0.3';
 
 const state = {
   cdpAlive: false,
@@ -431,6 +432,7 @@ const server = http.createServer(async (req, res) => {
         .map((s) => ({
           id: String(s?.id || ''),
           title: normalizeSessionTitle(s?.title),
+          project: String(s?.project || '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim().slice(0, 24),
           active: Boolean(s?.active),
         }))
         .filter((s) => s.id);
@@ -475,8 +477,15 @@ const server = http.createServer(async (req, res) => {
     const type = String(body.type || '').toLowerCase();
     try {
       if (type === 'launch') {
+        const wasAlive = await isCdpAlive();
         await ensureChromeRunning();
+        await focusChromeWindow().catch(() => {});
         await refreshCdpStatus(false);
+        const snap = getStatusSnapshot();
+        snap.chromeWasAlive = wasAlive;
+        broadcast('status', snap);
+        sendJson(res, 200, snap);
+        return;
       } else if (type === 'abort') {
         stopVoiceWorker(true);
         setBusy('', '');

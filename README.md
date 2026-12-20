@@ -1,4 +1,4 @@
-# Fast Chrome v3.0.2 (`YanPlugin-fast-chrome`)
+# Fast Chrome v3.0.3 (`YanPlugin-fast-chrome`)
 
 **解耦式 Windows 真透明置顶桌面灵动胶囊 + 本地 19222 桥接中心 + 零冲突高速 Chrome CDP MCP + Yan Agent 多会话路由扩展。**
 
@@ -69,7 +69,7 @@
 3. 如需同时使用独立置顶桌面灵动胶囊，请下载 Release 便携包并双击 `daemon/start-capsule.vbs`（或运行 `fast-chrome-capsule.exe`）。
 
 ### 方式二：下载 Release 便携包
-1. 前往 GitHub Releases 下载 `YanPlugin-fast-chrome-v3.0.2-win-x64.zip` 并解压（或单独下载 `fast-chrome-capsule-win-x64.exe`）。
+1. 前往 GitHub Releases 下载 `YanPlugin-fast-chrome-v3.0.3-win-x64.zip` 并解压（或单独下载 `fast-chrome-capsule-win-x64.exe`）。
 2. 双击 `daemon/start-capsule.vbs` 或 `fast-chrome-capsule.exe` 即可弹出真透明置顶灵动胶囊（会自动拉起本地 `19222` 桥接）。
 3. 接入 Yan Agent（如改为自定义 MCP 方式挂载）：
    ```bash
@@ -121,7 +121,7 @@ scripts\start-capsule.bat
 npm run start:daemon   # 单独启动 19222 桥接中心
 npm run start:mcp      # 单独启动 MCP stdio 服务
 npm test               # 运行端到端冒烟测试（需要 Chrome 或允许自动拉起）
-npm run pack:plugin    # 打包分发用 dist/YanPlugin-fast-chrome-3.0.2.yan-plugin
+npm run pack:plugin    # 打包分发用 dist/YanPlugin-fast-chrome-3.0.3.yan-plugin
 ```
 
 ---
@@ -145,7 +145,7 @@ YanPlugin-fast-chrome/
 │   ├── bridge-server.mjs     # 独立本地 HTTP/SSE 桥接中心 (:19222)
 │   └── start-capsule.vbs     # 静默无黑框启动器
 ├── mcp/
-│   ├── server.mjs            # 纯粹化 fast-chrome MCP v3.0.2 (6 个工具)
+│   ├── server.mjs            # 纯粹化 fast-chrome MCP v3.0.3 (6 个工具)
 │   ├── cdp.mjs               # CDP 连接管理、多标签并发与直接急停
 │   ├── dom.mjs               # 观察/批处理引擎（仅留点击光圈，无重复胶囊）
 │   ├── bridge-client.mjs     # 非阻塞进度上报客户端

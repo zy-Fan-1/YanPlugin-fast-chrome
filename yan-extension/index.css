@@ -52,7 +52,9 @@
   align-items: center;
   gap: 7px;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .fc-badge i {
@@ -126,6 +128,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .fc-row-label span {
@@ -179,6 +183,8 @@
   font-size: 12px;
   padding: 4px 8px;
   outline: none;
+  flex: none;
+  white-space: nowrap;
 }
 
 .fc-actions {

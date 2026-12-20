@@ -9,9 +9,12 @@
   const cmdInput = document.getElementById('cmdInput');
   const actionBtn = document.getElementById('actionBtn');
   const stopBtn = document.getElementById('stopBtn');
+  const sessionDock = document.getElementById('sessionDock');
   const sessionBar = document.getElementById('sessionBar');
-  const sessionCycleBtn = document.getElementById('sessionCycleBtn');
+  const sessionToggleBtn = document.getElementById('sessionToggleBtn');
+  const sessionDropdown = document.getElementById('sessionDropdown');
   const sessionName = document.getElementById('sessionName');
+  const sessionProject = document.getElementById('sessionProject');
   const pinBtn = document.getElementById('pinBtn');
   const ctxMenu = document.getElementById('ctxMenu');
   const ctxThemeLabel = document.getElementById('ctxThemeLabel');
@@ -20,6 +23,8 @@
   const state = {
     mode: 'idle', // 'idle' | 'live' | 'command'
     menuOpen: false,
+    dropdownOpen: false,
+    dropUp: false,
     edgeDocked: false,
     listening: false,
     voiceStarting: false,
@@ -49,6 +54,8 @@
   let blurCloseTimer = null;
   let lastReportedSize = '';
   let lastActiveState = false;
+  let lastSessionsSig = '';
+  let lastScreenAnchor = 'bottom';
 
   // ── Native IPC Bridge ──
   function ipcSend(payload) {
@@ -129,6 +136,23 @@
   stage.addEventListener('pointerleave', () => resetEdgeDim());
 
   // ── Window Resize & Focus Coordination ──
+  function computeDropdownHeight() {
+    const itemCount = state.sessions.length + 1; // +1 for auto-follow option
+    const est = itemCount * 28 + 20;
+    return Math.min(196, Math.max(66, est));
+  }
+
+  function updateDropDirection() {
+    if (!state.dropdownOpen) {
+      state.dropUp = false;
+      return;
+    }
+    const needBelow = computeDropdownHeight() + 92;
+    const availBottom = (window.screen?.availTop || 0) + (window.screen?.availHeight || window.screen?.height || 900);
+    const spaceBelow = availBottom - (window.screenY || 0);
+    state.dropUp = spaceBelow > 0 && spaceBelow < needBelow;
+  }
+
   function computeTargetSize(effMode = computeEffectiveMode()) {
     let w = 104;
     let h = 46;
@@ -137,7 +161,11 @@
       h = 50;
     } else if (effMode === 'command') {
       w = 370;
-      h = shouldShowSessionBar() ? 88 : 58;
+      const showSess = shouldShowSessionBar();
+      h = showSess ? 89 : 58;
+      if (showSess && state.dropdownOpen) {
+        h += computeDropdownHeight() + 7;
+      }
     }
 
     if (state.menuOpen) {
@@ -153,10 +181,14 @@
 
   function syncNativeWindow(effMode = computeEffectiveMode()) {
     const { w, h } = computeTargetSize(effMode);
-    const key = `${w}x${h}:${effMode}`;
+    const anchor = effMode === 'command' && !state.dropUp && !state.menuOpen && !state.toastText
+      ? 'top'
+      : 'bottom';
+    const key = `${w}x${h}:${effMode}:${anchor}`;
     if (key !== lastReportedSize) {
       lastReportedSize = key;
-      ipcSend({ type: 'resize', width: w, height: h, mode: effMode });
+      lastScreenAnchor = anchor;
+      ipcSend({ type: 'resize', width: w, height: h, mode: effMode, anchor });
     }
     const wantActive = effMode === 'command' || state.menuOpen;
     if (wantActive !== lastActiveState) {
@@ -171,7 +203,94 @@
   }
 
   function shouldShowSessionBar() {
-    return state.sessions.length > 1 || Boolean(state.pinnedSessionId);
+    return state.sessions.length > 0 || Boolean(state.pinnedSessionId);
+  }
+
+  function renderSessionDropdown() {
+    if (!sessionDropdown) return;
+    const sig = JSON.stringify({
+      s: state.sessions,
+      a: state.activeSessionId,
+      p: state.pinnedSessionId,
+    });
+    if (sig === lastSessionsSig) return;
+    lastSessionsSig = sig;
+
+    const frag = document.createDocumentFragment();
+    const makeCheckSvg = () => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('class', 'session-option-check');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2.6');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const poly = document.createElementNS(ns, 'polyline');
+      poly.setAttribute('points', '20 6 9 17 4 12');
+      svg.appendChild(poly);
+      return svg;
+    };
+
+    const autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.role = 'option';
+    autoBtn.dataset.sessionId = '';
+    const isAuto = !state.pinnedSessionId;
+    autoBtn.className = 'session-option' + (isAuto ? ' is-selected' : '');
+    autoBtn.setAttribute('aria-selected', isAuto ? 'true' : 'false');
+    const autoDot = document.createElement('span');
+    autoDot.className = 'session-option-dot';
+    const autoTitle = document.createElement('span');
+    autoTitle.className = 'session-option-title';
+    autoTitle.textContent = '自动跟随当前会话';
+    const autoMeta = document.createElement('span');
+    autoMeta.className = 'session-option-meta';
+    autoMeta.textContent = '自动';
+    autoBtn.append(autoDot, autoTitle, autoMeta, makeCheckSvg());
+    frag.appendChild(autoBtn);
+
+    if (state.sessions.length > 0) {
+      const div = document.createElement('div');
+      div.className = 'session-divider';
+      frag.appendChild(div);
+    }
+
+    for (const s of state.sessions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'option';
+      btn.dataset.sessionId = s.id;
+      const isPinned = state.pinnedSessionId === s.id;
+      const isCurrent = s.active || s.id === state.activeSessionId;
+      btn.className = 'session-option' + (isPinned ? ' is-selected' : '');
+      btn.setAttribute('aria-selected', isPinned ? 'true' : 'false');
+      btn.title = s.project ? `${s.title} · ${s.project}` : s.title;
+
+      const dot = document.createElement('span');
+      dot.className = 'session-option-dot' + (isCurrent ? ' is-active' : '');
+      const title = document.createElement('span');
+      title.className = 'session-option-title';
+      title.textContent = s.title;
+      btn.append(dot, title);
+
+      if (s.project) {
+        const proj = document.createElement('span');
+        proj.className = 'session-option-project';
+        proj.textContent = s.project;
+        btn.appendChild(proj);
+      } else if (isCurrent) {
+        const meta = document.createElement('span');
+        meta.className = 'session-option-meta';
+        meta.textContent = '当前';
+        btn.appendChild(meta);
+      }
+      btn.appendChild(makeCheckSvg());
+      frag.appendChild(btn);
+    }
+
+    sessionDropdown.replaceChildren(frag);
   }
 
   function getTargetSession() {
@@ -214,11 +333,15 @@
     const orbState = computeOrbState();
     const hasText = Boolean(cmdInput.value.trim());
     const showSessions = effMode === 'command' && shouldShowSessionBar();
+    if (!showSessions && state.dropdownOpen) state.dropdownOpen = false;
+    updateDropDirection();
 
     stage.dataset.mode = effMode;
     stage.dataset.orb = orbState;
     stage.classList.toggle('is-running', isBusy() || state.listening);
     stage.classList.toggle('show-sessions', showSessions);
+    stage.classList.toggle('dropdown-open', showSessions && state.dropdownOpen);
+    stage.classList.toggle('drop-up', showSessions && state.dropdownOpen && state.dropUp);
     stage.classList.toggle('menu-open', state.menuOpen);
 
     statusLabel.textContent = computeLabel();
@@ -239,9 +362,25 @@
 
     const target = getTargetSession();
     sessionName.textContent = target ? target.title : '当前会话';
+    if (sessionProject) {
+      if (target && target.project) {
+        sessionProject.textContent = target.project;
+        sessionProject.hidden = false;
+      } else {
+        sessionProject.textContent = '';
+        sessionProject.hidden = true;
+      }
+    }
+    if (sessionToggleBtn) {
+      sessionToggleBtn.setAttribute('aria-expanded', showSessions && state.dropdownOpen ? 'true' : 'false');
+    }
     pinBtn.setAttribute('aria-pressed', state.pinnedSessionId ? 'true' : 'false');
     pinBtn.title = state.pinnedSessionId ? '已钉选此会话，点击取消锁定' : '钉选锁定此会话';
-    sessionBar.setAttribute('aria-hidden', showSessions ? 'false' : 'true');
+    if (sessionDock) sessionDock.setAttribute('aria-hidden', showSessions ? 'false' : 'true');
+    if (sessionDropdown) {
+      sessionDropdown.setAttribute('aria-hidden', showSessions && state.dropdownOpen ? 'false' : 'true');
+      if (showSessions && state.dropdownOpen) renderSessionDropdown();
+    }
     ctxMenu.setAttribute('aria-hidden', state.menuOpen ? 'false' : 'true');
 
     microToast.textContent = state.toastText;
@@ -275,6 +414,7 @@
     if (state.listening || state.voiceStarting) return;
     state.mode = 'idle';
     state.menuOpen = false;
+    state.dropdownOpen = false;
     try { cmdInput.blur(); } catch {}
     render();
   }
@@ -461,7 +601,11 @@
   let pointerDownInfo = null;
   pill.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('button, input, .ctx-menu, .session-bar')) return;
+    if (e.target.closest('button, input, .ctx-menu, .session-dock')) return;
+    if (state.dropdownOpen) {
+      state.dropdownOpen = false;
+      render();
+    }
     pointerDownInfo = { x: e.screenX, y: e.screenY, dragged: false };
   });
 
@@ -533,25 +677,55 @@
   });
 
   cmdInput.addEventListener('input', () => render());
+  cmdInput.addEventListener('focus', () => {
+    if (state.dropdownOpen) {
+      state.dropdownOpen = false;
+      render();
+    }
+  });
   cmdInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       if (cmdInput.value.trim()) sendCommand(cmdInput.value, 'capsule-text');
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      if (state.dropdownOpen) {
+        state.dropdownOpen = false;
+        render();
+        return;
+      }
       stopVoice();
       exitCommand();
     }
   });
 
-  sessionCycleBtn.addEventListener('click', (e) => {
+  sessionToggleBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (state.sessions.length === 0) return;
-    const cur = getTargetSession();
-    const idx = cur ? state.sessions.findIndex((s) => s.id === cur.id) : -1;
-    const next = state.sessions[(idx + 1) % state.sessions.length];
-    if (next) {
-      apiPost('/action', { type: 'set-pin', sessionId: next.id });
+    state.menuOpen = false;
+    state.dropdownOpen = !state.dropdownOpen;
+    if (state.dropdownOpen) lastSessionsSig = '';
+    render();
+  });
+
+  sessionDropdown.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opt = e.target.closest('[data-session-id]');
+    if (!opt) return;
+    const nextId = String(opt.dataset.sessionId || '');
+    state.dropdownOpen = false;
+    apiPost('/action', { type: 'set-pin', sessionId: nextId });
+    render();
+    setTimeout(() => {
+      try { cmdInput.focus(); } catch {}
+    }, 40);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.dropdownOpen) {
+      e.preventDefault();
+      state.dropdownOpen = false;
+      render();
+      try { cmdInput.focus(); } catch {}
     }
   });
 
@@ -570,6 +744,7 @@
     if (blurCloseTimer) clearTimeout(blurCloseTimer);
     blurCloseTimer = setTimeout(() => {
       if (state.menuOpen) state.menuOpen = false;
+      if (state.dropdownOpen) state.dropdownOpen = false;
       if (state.mode === 'command' && !state.listening && !state.voiceStarting && !cmdInput.value.trim()) {
         state.mode = 'idle';
       }

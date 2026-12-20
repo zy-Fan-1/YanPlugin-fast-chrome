@@ -248,18 +248,60 @@
     return cleaned.slice(0, 42);
   }
 
+  function basenameFromPath(p) {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    if (!clean) return '';
+    const parts = clean.split(/[\\/]/);
+    return (parts[parts.length - 1] || '').trim().slice(0, 24);
+  }
+
+  function buildSessionProjectMapFromState() {
+    const map = new Map();
+    try {
+      const st = typeof state !== 'undefined' && state && Array.isArray(state.sessions)
+        ? state
+        : (typeof window !== 'undefined' && window.state && Array.isArray(window.state.sessions) ? window.state : null);
+      if (!st) return map;
+      for (const s of st.sessions) {
+        if (!s || !s.id) continue;
+        const raw = s.workspaceName || s.projectName || basenameFromPath(s.workspace || s.workspacePath || '');
+        if (raw) map.set(String(s.id), String(raw).slice(0, 24));
+      }
+    } catch {}
+    return map;
+  }
+
   function readSessionsFromDom() {
+    const stateProjectMap = buildSessionProjectMapFromState();
+    const domProjectMap = new Map();
+    const groups = [...document.querySelectorAll('#sessionList .workspace-group')];
+    for (const grp of groups) {
+      const nameEl = grp.querySelector('.workspace-header .workspace-name');
+      const headerEl = grp.querySelector('.workspace-header');
+      const label = normalizeSessionTitle(
+        nameEl?.textContent || basenameFromPath(headerEl?.getAttribute('title') || '')
+      );
+      if (!label || label === '未命名会话') continue;
+      for (const el of grp.querySelectorAll('.session-item[data-id]')) {
+        const sid = String(el.dataset?.id || '');
+        if (sid) domProjectMap.set(sid, label.slice(0, 24));
+      }
+    }
+
     const items = [...document.querySelectorAll('#sessionList .session-item')];
+    const seen = new Set();
     const sessions = [];
     let activeId = '';
-    for (const el of items.slice(0, 25)) {
+    for (const el of items) {
       const id = String(el.dataset?.id || '');
       if (!id) continue;
       const active = el.classList.contains('active');
       if (active) activeId = id;
-      const attrTitle = el.getAttribute('title') || el.getAttribute('aria-label') || '';
-      const titleNode = el.querySelector('.session-title, .session-item-title, .session-name');
-      let rawTitle = attrTitle || (titleNode ? titleNode.textContent : '');
+      if (seen.has(id)) continue;
+      seen.add(id);
+
+      const titleTextNode = el.querySelector('.session-title-text, .session-title, .session-item-title, .session-name');
+      let rawTitle = titleTextNode ? titleTextNode.textContent : (el.getAttribute('aria-label') || el.getAttribute('title') || '');
       if (!rawTitle) {
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         let node;
@@ -272,7 +314,9 @@
         }
       }
       const title = normalizeSessionTitle(rawTitle || el.textContent);
-      sessions.push({ id, title, active });
+      const project = domProjectMap.get(id) || stateProjectMap.get(id) || '';
+      sessions.push({ id, title, project, active });
+      if (sessions.length >= 25) break;
     }
     return { sessions, activeSessionId: activeId };
   }
@@ -463,6 +507,7 @@
     const capBtn = panelHost.querySelector('#fcCapBtn');
     const chrBadge = panelHost.querySelector('#fcChrBadge');
     const chrTxt = panelHost.querySelector('#fcChrText');
+    const chrBtn = panelHost.querySelector('#fcLaunchBtn');
     const tabTitle = panelHost.querySelector('#fcTabTitle');
     const tabUrl = panelHost.querySelector('#fcTabUrl');
     const swBlock = panelHost.querySelector('#fcSwBlock');
@@ -487,16 +532,19 @@
       }
     }
 
-    if (chrBadge && chrTxt) {
+    if (chrBadge && chrTxt && chrBtn) {
       if (state.cdpAlive) {
         chrBadge.className = 'fc-badge is-ok';
         chrTxt.textContent = 'Chrome 已连接 (:9222)';
+        chrBtn.textContent = '唤起 Chrome';
       } else if (state.bridgeOnline) {
         chrBadge.className = 'fc-badge is-warn';
         chrTxt.textContent = 'Chrome 未启动';
+        chrBtn.textContent = '启动 Chrome';
       } else {
         chrBadge.className = 'fc-badge';
         chrTxt.textContent = '等待胶囊/桥接启动';
+        chrBtn.textContent = '启动 Chrome';
       }
     }
 
@@ -621,9 +669,9 @@
       mountProxyFrame();
     });
     host.querySelector('#fcLaunchBtn').addEventListener('click', async () => {
-      showToast('正在启动独立 Chrome…');
+      showToast(state.cdpAlive ? '正在唤起 Chrome 窗口…' : '正在启动独立 Chrome…');
       const r = await apiPost('/action', { type: 'launch' });
-      if (r && r.ok) showToast('Chrome 已就绪');
+      if (r && r.ok) showToast(r.chromeWasAlive ? '已唤起 Chrome 窗口' : 'Chrome 已启动');
       else showToast('请先启动桌面胶囊或桥接服务', true);
     });
     host.querySelector('#fcThemeSel').addEventListener('change', (e) => {

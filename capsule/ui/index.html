@@ -30,18 +30,6 @@
       </button>
     </div>
 
-    <!-- Multi-session routing micro bar (shown only in command mode when >1 session or pinned) -->
-    <div class="session-bar" id="sessionBar" aria-hidden="true">
-      <button class="session-chip" id="sessionCycleBtn" type="button" title="点击切换目标会话">
-        <span class="session-prefix">发往</span>
-        <span class="session-name" id="sessionName">当前会话</span>
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-      </button>
-      <button class="pin-btn" id="pinBtn" type="button" aria-pressed="false" title="钉选锁定当前会话">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1Z"/></svg>
-      </button>
-    </div>
-
     <!-- Main Dynamic Glass Capsule -->
     <div class="pill" id="pill" role="region" aria-label="Fast Chrome 灵动胶囊">
       <div class="pill-ambient" aria-hidden="true"></div>
@@ -95,6 +83,22 @@
           </svg>
         </button>
       </div>
+    </div>
+
+    <!-- Multi-session routing micro bar & dropdown (below pill in command mode) -->
+    <div class="session-dock" id="sessionDock" aria-hidden="true">
+      <div class="session-bar" id="sessionBar">
+        <button class="session-chip" id="sessionToggleBtn" type="button" aria-haspopup="listbox" aria-expanded="false" title="下拉选择目标会话">
+          <span class="session-prefix">发往</span>
+          <span class="session-name" id="sessionName">当前会话</span>
+          <span class="session-project-chip" id="sessionProject" hidden></span>
+          <svg class="session-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <button class="pin-btn" id="pinBtn" type="button" aria-pressed="false" title="钉选锁定当前会话">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1Z"/></svg>
+        </button>
+      </div>
+      <div class="session-dropdown" id="sessionDropdown" role="listbox" aria-label="选择目标会话" aria-hidden="true"></div>
     </div>
   </div>
 

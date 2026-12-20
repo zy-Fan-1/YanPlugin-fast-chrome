@@ -1,6 +1,6 @@
 {
   "name": "fast-chrome",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "description": "Fast Chrome v3.0.0: Decoupled Windows always-on-top glass dynamic capsule + 19222 bridge daemon + zero-conflict CDP MCP server + Yan Agent session router extension",
   "type": "module",
   "scripts": {

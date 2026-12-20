@@ -50,7 +50,13 @@ enum UserEvent {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum IpcMessage {
     StartDrag,
-    Resize { width: f64, height: f64, #[allow(dead_code)] mode: Option<String> },
+    Resize {
+        width: f64,
+        height: f64,
+        #[allow(dead_code)]
+        mode: Option<String>,
+        anchor: Option<String>,
+    },
     Activate,
     Deactivate,
     Hide,
@@ -420,22 +426,26 @@ fn main() {
                 IpcMessage::StartDrag => {
                     let _ = window.drag_window();
                 }
-                IpcMessage::Resize { width, height, .. } => {
+                IpcMessage::Resize { width, height, anchor, .. } => {
                     let scale = window.scale_factor();
-                    let new_w = (width.clamp(110.0, 560.0) * scale).round() as u32;
-                    let new_h = (height.clamp(48.0, 320.0) * scale).round() as u32;
+                    let new_w = (width.clamp(104.0, 560.0) * scale).round() as u32;
+                    let new_h = (height.clamp(46.0, 380.0) * scale).round() as u32;
                     let old_pos = window.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
                     let old_size = window.outer_size();
 
-                    // Anchor to bottom-right edge when expanding left/up smoothly
+                    let anchor_top = matches!(anchor.as_deref(), Some("top"));
                     let anchor_right = old_pos.x + old_size.width as i32;
-                    let anchor_bottom = old_pos.y + old_size.height as i32;
+                    let next_x = anchor_right - new_w as i32;
+                    let next_y = if anchor_top {
+                        old_pos.y
+                    } else {
+                        let anchor_bottom = old_pos.y + old_size.height as i32;
+                        anchor_bottom - new_h as i32
+                    };
+
                     let target_pos = clamp_to_monitor(
                         &window,
-                        PhysicalPosition::new(
-                            anchor_right - new_w as i32,
-                            anchor_bottom - new_h as i32,
-                        ),
+                        PhysicalPosition::new(next_x, next_y),
                         PhysicalSize::new(new_w, new_h),
                     );
 

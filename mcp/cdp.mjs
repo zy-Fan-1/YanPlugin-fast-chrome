@@ -202,7 +202,12 @@ export async function ensureChromeRunning() {
   if (CHROME_HEADLESS) {
     args.push('--headless=new', '--no-sandbox');
   }
-  args.push('about:blank');
+  const homeUrl = (process.env.CHROME_HOME_URL || '').trim();
+  if (homeUrl) {
+    args.push(homeUrl);
+  } else if (CHROME_HEADLESS) {
+    args.push('about:blank');
+  }
 
   const child = spawn(chromeExe, args, {
     detached: true,
@@ -219,6 +224,106 @@ export async function ensureChromeRunning() {
   throw new Error(
     `已尝试启动 Chrome (${chromeExe})，但 10 秒内未能连接到 ${CDP_BASE}。请检查端口 ${CDP_PORT} 或运行 start-chrome-debug.bat。`
   );
+}
+
+/**
+ * Focus the isolated debug Chrome window (never steals focus during MCP calls).
+ * If the only open page is a blank `about:blank`, navigate it to the Chrome new tab page.
+ */
+export async function focusChromeWindow() {
+  let pages = [];
+  try {
+    const list = await fetchJson(`${CDP_BASE}/json/list`, { timeoutMs: 1500 });
+    if (Array.isArray(list)) {
+      pages = list.filter(
+        (t) =>
+          t.type === 'page' &&
+          t.webSocketDebuggerUrl &&
+          !t.url?.startsWith('devtools://') &&
+          !t.url?.startsWith('chrome-extension://')
+      );
+    }
+  } catch {
+    return { ok: false, focused: false, navigatedNewTab: false };
+  }
+
+  let navigatedNewTab = false;
+  let target = pages[0] || null;
+  if (pages.length === 1 && (!pages[0].url || pages[0].url === 'about:blank')) {
+    try {
+      const s = new CdpPageSession(pages[0].id, pages[0].webSocketDebuggerUrl);
+      await s.connect();
+      await s.send('Page.navigate', { url: 'chrome://newtab/' }, 4000);
+      s.close();
+      navigatedNewTab = true;
+    } catch {}
+  } else if (pages.length === 0) {
+    try {
+      target = await fetchJson(`${CDP_BASE}/json/new?chrome%3A%2F%2Fnewtab%2F`, { method: 'PUT' });
+      navigatedNewTab = true;
+    } catch {
+      try {
+        target = await fetchJson(`${CDP_BASE}/json/new?chrome%3A%2F%2Fnewtab%2F`, { method: 'GET' });
+        navigatedNewTab = true;
+      } catch {}
+    }
+  }
+
+  if (target?.id) {
+    await fetchJson(`${CDP_BASE}/json/activate/${target.id}`, { timeoutMs: 1200 }).catch(() => {});
+  }
+
+  let focused = false;
+  if (process.platform === 'win32') {
+    const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$portFlag = '--remote-debugging-port=${CDP_PORT}'
+$procs = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like "*$portFlag*" }
+$targetPid = 0
+foreach ($p in $procs) {
+  $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+  if ($gp -and $gp.MainWindowHandle -ne 0) { $targetPid = $gp.Id; break }
+}
+if ($targetPid -gt 0) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class FcWin {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+}
+"@
+  $h = (Get-Process -Id $targetPid).MainWindowHandle
+  if ([FcWin]::IsIconic($h)) { [FcWin]::ShowWindowAsync($h, 9) | Out-Null }
+  [FcWin]::SetForegroundWindow($h) | Out-Null
+  Write-Output 'FOCUSED'
+}
+`;
+    focused = await new Promise((resolve) => {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+      );
+      let out = '';
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        resolve(false);
+      }, 3000);
+      child.stdout?.on('data', (d) => { out += String(d); });
+      child.on('exit', () => {
+        clearTimeout(timer);
+        resolve(out.includes('FOCUSED'));
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+  }
+
+  return { ok: true, focused, navigatedNewTab };
 }
 
 /**

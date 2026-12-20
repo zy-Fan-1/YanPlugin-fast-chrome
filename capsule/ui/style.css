@@ -29,6 +29,12 @@ html[data-theme="dark"] {
   --chip-border: rgba(255, 255, 255, 0.14);
   --pin-active-bg: rgba(56, 189, 248, 0.2);
   --pin-active-fg: #7dd3fc;
+  --proj-bg: rgba(255, 255, 255, 0.08);
+  --proj-border: rgba(255, 255, 255, 0.12);
+  --proj-fg: rgba(203, 213, 225, 0.78);
+  --proj-sel-bg: rgba(56, 189, 248, 0.18);
+  --proj-sel-border: rgba(125, 211, 252, 0.28);
+  --proj-sel-fg: #bae6fd;
   --caret: #7dd3fc;
   --ambient-alpha: 0.34;
 }
@@ -57,6 +63,12 @@ html[data-theme="light"] {
   --chip-border: rgba(15, 23, 42, 0.12);
   --pin-active-bg: rgba(14, 165, 233, 0.15);
   --pin-active-fg: #0284c7;
+  --proj-bg: rgba(15, 23, 42, 0.055);
+  --proj-border: rgba(15, 23, 42, 0.1);
+  --proj-fg: rgba(51, 65, 85, 0.74);
+  --proj-sel-bg: rgba(14, 165, 233, 0.14);
+  --proj-sel-border: rgba(2, 132, 199, 0.22);
+  --proj-sel-fg: #0369a1;
   --caret: #0284c7;
   --ambient-alpha: 0.26;
 }
@@ -84,10 +96,23 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  padding: 4px 6px 6px;
+  justify-content: flex-start;
+  padding: 5px 6px 6px;
   gap: 6px;
   transition: opacity 260ms var(--ease-spring);
+}
+
+.stage button:focus {
+  outline: none;
+}
+
+.stage button:focus-visible {
+  outline: 1px solid var(--caret);
+  outline-offset: -1px;
+}
+
+.stage.drop-up {
+  justify-content: flex-end;
 }
 
 .stage.is-edge-dim {
@@ -248,13 +273,24 @@ html, body {
 /* ── Three-layer Liquid Aurora Optical Orb ── */
 .orb-wrap {
   position: relative;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
+  z-index: 2;
+  width: 24px;
+  height: 26px;
+  margin-left: -3px;
+  margin-right: -3px;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: grab;
+}
+
+.orb-wrap:active {
+  cursor: grabbing;
+}
+
+.orb-wrap:hover .orb {
+  transform: scale(1.08);
 }
 
 .orb {
@@ -472,15 +508,47 @@ html[data-theme="light"] .orb-halo {
   animation: iconPop 180ms var(--ease-spring);
 }
 
-/* Send arrow state */
+/* Send arrow state — matching three-layer liquid aurora optical orb */
 .action-btn.is-send {
-  background: var(--send-bg);
-  color: var(--send-fg);
+  background: transparent;
+  color: #ffffff;
+  overflow: hidden;
+}
+.action-btn.is-send::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, #38bdf8, #818cf8, #2dd4bf, #38bdf8);
+  box-shadow: inset 0 -2px 5px rgba(15, 23, 42, 0.34), inset 0 1px 2px rgba(255, 255, 255, 0.72);
+  filter: saturate(1.18) brightness(1.05);
+  animation: orbSpin 7.5s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+.action-btn.is-send::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  width: 9.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.08));
+  transform: rotate(-28deg);
+  pointer-events: none;
+  z-index: 1;
 }
 .action-btn.is-send:hover {
-  background: var(--send-bg);
-  color: var(--send-fg);
-  filter: brightness(1.06);
+  background: transparent;
+  color: #ffffff;
+  transform: scale(1.06);
+}
+.action-btn.is-send:hover::before {
+  filter: saturate(1.26) brightness(1.1);
+}
+.action-btn.is-send:active {
+  transform: scale(0.92);
 }
 .action-btn.is-send .ic-mic,
 .action-btn.is-send .idle-wave {
@@ -488,6 +556,9 @@ html[data-theme="light"] .orb-halo {
 }
 .action-btn.is-send .ic-send {
   display: block;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.28));
 }
 
 /* Active listening state */
@@ -571,12 +642,31 @@ html[data-theme="light"] .orb-halo {
 .wave i:nth-child(4) { animation-delay: 0.36s; }
 .wave i:nth-child(5) { animation-delay: 0.48s; }
 
-/* ── Session Routing Micro Bar (above pill) ── */
-.session-bar {
+/* ── Session Routing Micro Bar & Dropdown (below pill) ── */
+.session-dock {
   display: none;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  height: 24px;
+  width: 100%;
+  max-width: 356px;
+  gap: 5px;
+  flex: none;
+}
+
+.stage[data-mode="command"].show-sessions .session-dock {
+  display: flex;
+}
+
+.stage.drop-up .session-dock {
+  order: -1;
+  flex-direction: column-reverse;
+}
+
+.session-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 25px;
   padding: 0 3px 0 4px;
   border-radius: 999px;
   background: var(--chip-bg);
@@ -584,32 +674,36 @@ html[data-theme="light"] .orb-halo {
   -webkit-backdrop-filter: blur(18px) saturate(155%);
   border: 1px solid var(--chip-border);
   box-shadow: none;
-  max-width: 320px;
-  animation: floatUp 180ms var(--ease-spring);
-}
-
-.stage[data-mode="command"].show-sessions .session-bar {
-  display: inline-flex;
+  max-width: 352px;
+  animation: floatDown 170ms var(--ease-spring);
 }
 
 .session-chip {
   border: 0;
+  outline: 0;
   background: transparent;
   color: var(--text-dim);
-  height: 18px;
-  padding: 0 6px;
+  height: 19px;
+  padding: 0 7px;
   border-radius: 999px;
   font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   cursor: pointer;
-  max-width: 260px;
+  max-width: 318px;
+  min-width: 0;
   transition: background 120ms ease, color 120ms ease;
 }
-.session-chip:hover {
+.session-chip:hover,
+.stage.dropdown-open .session-chip {
+  background: var(--btn-hover);
+  color: var(--text-main);
+}
+.session-chip:focus-visible {
+  outline: 0;
   background: var(--btn-hover);
   color: var(--text-main);
 }
@@ -622,14 +716,45 @@ html[data-theme="light"] .orb-halo {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 175px;
+  max-width: 168px;
+  min-width: 0;
+}
+.session-project-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5.5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--proj-fg);
+  background: var(--proj-bg);
+  border: 1px solid var(--proj-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 82px;
+  flex: none;
+}
+.session-project-chip[hidden] {
+  display: none;
+}
+.session-chevron {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 180ms var(--ease-spring);
+}
+.stage.dropdown-open .session-chevron {
+  transform: rotate(180deg);
 }
 
 .pin-btn {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
   border-radius: 999px;
   border: 0;
+  outline: 0;
   padding: 0;
   background: transparent;
   color: var(--text-dim);
@@ -644,9 +769,161 @@ html[data-theme="light"] .orb-halo {
   background: var(--btn-hover);
   color: var(--text-main);
 }
+.pin-btn:focus-visible {
+  outline: 0;
+  background: var(--btn-hover);
+}
 .pin-btn[aria-pressed="true"] {
   background: var(--pin-active-bg);
   color: var(--pin-active-fg);
+}
+
+.session-dropdown {
+  display: none;
+  flex-direction: column;
+  width: 100%;
+  max-width: 344px;
+  max-height: 196px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px 5px 5px 5px;
+  gap: 1px;
+  border-radius: 14px;
+  background: var(--chip-bg);
+  background-clip: padding-box;
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid var(--chip-border);
+  box-shadow: none;
+  animation: floatDown 160ms var(--ease-spring);
+}
+
+.stage.dropdown-open .session-dropdown {
+  display: flex;
+}
+
+.stage.drop-up .session-dropdown {
+  animation-name: floatUp;
+}
+
+.session-dropdown::-webkit-scrollbar {
+  width: 6px;
+}
+.session-dropdown::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 10px 0;
+}
+.session-dropdown::-webkit-scrollbar-thumb {
+  background: var(--sep-color);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.session-dropdown::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.session-option {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.25;
+  padding: 5.5px 8px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.session-option:hover,
+.session-option:focus-visible {
+  outline: 0;
+  background: var(--btn-hover);
+}
+
+.session-option.is-selected {
+  background: var(--pin-active-bg);
+  color: var(--pin-active-fg);
+  font-weight: 550;
+}
+
+.session-option-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+  flex: none;
+}
+.session-option-dot.is-active {
+  background: #10b981;
+}
+
+.session-option-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-option-project {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--proj-fg);
+  background: var(--proj-bg);
+  border: 1px solid var(--proj-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+  flex: none;
+}
+
+.session-option.is-selected .session-option-project {
+  color: var(--proj-sel-fg);
+  background: var(--proj-sel-bg);
+  border-color: var(--proj-sel-border);
+}
+
+.session-option-meta {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.session-option-check {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  opacity: 0;
+  color: var(--pin-active-fg);
+}
+.session-option.is-selected .session-option-check {
+  opacity: 1;
+}
+
+.session-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--sep-color);
+  flex: none;
 }
 
 /* ── Inline Glass Context Menu ── */
@@ -760,5 +1037,9 @@ html[data-theme="light"] .orb-halo {
 }
 @keyframes floatUp {
   from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes floatDown {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }

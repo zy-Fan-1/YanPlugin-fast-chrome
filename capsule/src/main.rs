@@ -7,6 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,8 +20,12 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebContext, WebViewBuilder};
 
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, POINT};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_SPACE,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, VK_LBUTTON, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetMessageW, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
@@ -48,10 +53,12 @@ const CANVAS_W: f64 = 384.0;
 const CANVAS_H: f64 = 520.0;
 const PILL_IDLE_HALF_W: f64 = 45.0;
 const PILL_IDLE_HALF_H: f64 = 20.0;
+const PILL_EXPANDED_HALF_W: f64 = 176.0;
 
 #[derive(Debug, Clone)]
 enum UserEvent {
     HotkeyPressed,
+    DragFinished,
     Ipc(IpcMessage),
 }
 
@@ -269,8 +276,8 @@ fn default_bottom_right_position(window: &Window, win_size: PhysicalSize<u32>) -
         let m_pos = monitor.position();
         let m_size = monitor.size();
         let scale = monitor.scale_factor();
-        let pill_center_x = m_pos.x + m_size.width as i32 - ((28.0 + PILL_IDLE_HALF_W) * scale).round() as i32;
-        let pill_center_y = m_pos.y + m_size.height as i32 - ((56.0 + PILL_IDLE_HALF_H) * scale).round() as i32;
+        let pill_center_x = m_pos.x + m_size.width as i32 - ((PILL_EXPANDED_HALF_W + 24.0) * scale).round() as i32;
+        let pill_center_y = m_pos.y + m_size.height as i32 - ((88.0 + PILL_IDLE_HALF_H) * scale).round() as i32;
         return PhysicalPosition::new(
             pill_center_x - (win_size.width as i32) / 2,
             pill_center_y - (win_size.height as i32) / 2,
@@ -359,6 +366,96 @@ fn default_idle_hit_rect(scale: f64) -> (i32, i32, i32, i32) {
     let hw = ((PILL_IDLE_HALF_W + 6.0) * scale).round() as i32;
     let hh = ((PILL_IDLE_HALF_H + 6.0) * scale).round() as i32;
     (cx - hw, cy - hh, cx + hw, cy + hh)
+}
+
+fn clamp_pos_by_monitor_at_point(
+    cursor_x: i32,
+    cursor_y: i32,
+    raw_x: i32,
+    raw_y: i32,
+    win_w: i32,
+    win_h: i32,
+    scale: f64,
+) -> (i32, i32) {
+    let half_w = (PILL_IDLE_HALF_W * scale).round() as i32;
+    let half_h = (PILL_IDLE_HALF_H * scale).round() as i32;
+    let mut cx = raw_x + win_w / 2;
+    let mut cy = raw_y + win_h / 2;
+
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: cursor_x, y: cursor_y }, MONITOR_DEFAULTTONEAREST);
+        if !hmon.is_null() {
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut info) != 0 {
+                let rc = info.rcMonitor;
+                let min_cx = rc.left + half_w;
+                let max_cx = rc.right - half_w;
+                let min_cy = rc.top + half_h;
+                let max_cy = rc.bottom - half_h;
+                cx = cx.clamp(min_cx, max_cx.max(min_cx));
+                cy = cy.clamp(min_cy, max_cy.max(min_cy));
+            }
+        }
+    }
+
+    (cx - win_w / 2, cy - win_h / 2)
+}
+
+fn spawn_drag_thread(
+    hwnd_raw: isize,
+    win_size: PhysicalSize<u32>,
+    scale: f64,
+    offset_x: i32,
+    offset_y: i32,
+    is_dragging: Arc<AtomicBool>,
+    hit_state: Arc<Mutex<HitState>>,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+) {
+    thread::spawn(move || {
+        let hwnd = hwnd_raw as HWND;
+        let win_w = win_size.width as i32;
+        let win_h = win_size.height as i32;
+        let mut last_pos: Option<(i32, i32)> = None;
+
+        loop {
+            let down = unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 };
+            if !down {
+                break;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut pt) != 0 } {
+                let raw_x = pt.x - offset_x;
+                let raw_y = pt.y - offset_y;
+                let (nx, ny) = clamp_pos_by_monitor_at_point(pt.x, pt.y, raw_x, raw_y, win_w, win_h, scale);
+                if last_pos != Some((nx, ny)) {
+                    last_pos = Some((nx, ny));
+                    unsafe {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            nx,
+                            ny,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                    if let Ok(mut st) = hit_state.lock() {
+                        st.win_x = nx;
+                        st.win_y = ny;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(8));
+        }
+
+        if let Ok(mut st) = hit_state.lock() {
+            st.force_interactive = false;
+        }
+        is_dragging.store(false, Ordering::SeqCst);
+        let _ = proxy.send_event(UserEvent::DragFinished);
+    });
 }
 
 fn spawn_hit_test_thread(hwnd_raw: isize, shared: Arc<Mutex<HitState>>) {
@@ -528,6 +625,7 @@ fn main() {
 
     let mut last_docked = is_edge_docked(&window);
     let mut last_move_save = Instant::now();
+    let is_dragging = Arc::new(AtomicBool::new(false));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -538,9 +636,7 @@ fn main() {
                 {
                     let mut st = hit_state.lock().unwrap();
                     st.visible = true;
-                    st.force_interactive = true;
                 }
-                set_click_through(hwnd, false);
                 set_no_activate(hwnd, false);
                 unsafe {
                     SetForegroundWindow(hwnd);
@@ -548,22 +644,57 @@ fn main() {
                 window.set_focus();
                 let _ = webview.evaluate_script("window.__fcOnHotkey && window.__fcOnHotkey();");
             }
+            Event::UserEvent(UserEvent::DragFinished) => {
+                if let Ok(p) = window.outer_position() {
+                    let mut st = hit_state.lock().unwrap();
+                    st.win_x = p.x;
+                    st.win_y = p.y;
+                    st.force_interactive = false;
+                }
+                persist_window_anchor(&window);
+                reassert_topmost(hwnd);
+                let docked = is_edge_docked(&window);
+                if docked != last_docked {
+                    last_docked = docked;
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__fcSetEdgeDocked && window.__fcSetEdgeDocked({docked});"
+                    ));
+                }
+            }
             Event::UserEvent(UserEvent::Ipc(msg)) => match msg {
                 IpcMessage::StartDrag => {
+                    if is_dragging.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    let mut start_pt = POINT { x: 0, y: 0 };
+                    let ok = unsafe { GetCursorPos(&mut start_pt) != 0 };
+                    let Ok(win_pos) = window.outer_position() else {
+                        is_dragging.store(false, Ordering::SeqCst);
+                        return;
+                    };
+                    if !ok {
+                        is_dragging.store(false, Ordering::SeqCst);
+                        return;
+                    }
                     {
                         let mut st = hit_state.lock().unwrap();
+                        st.win_x = win_pos.x;
+                        st.win_y = win_pos.y;
                         st.force_interactive = true;
                     }
                     set_click_through(hwnd, false);
-                    let _ = window.drag_window();
-                    {
-                        let mut st = hit_state.lock().unwrap();
-                        if let Ok(p) = window.outer_position() {
-                            st.win_x = p.x;
-                            st.win_y = p.y;
-                        }
-                        st.force_interactive = false;
-                    }
+                    let offset_x = start_pt.x - win_pos.x;
+                    let offset_y = start_pt.y - win_pos.y;
+                    spawn_drag_thread(
+                        hwnd as isize,
+                        window.outer_size(),
+                        window.scale_factor(),
+                        offset_x,
+                        offset_y,
+                        is_dragging.clone(),
+                        hit_state.clone(),
+                        proxy.clone(),
+                    );
                 }
                 IpcMessage::HitRects { rects } => {
                     let s = window.scale_factor();
@@ -591,11 +722,6 @@ fn main() {
                     }
                 }
                 IpcMessage::Activate => {
-                    {
-                        let mut st = hit_state.lock().unwrap();
-                        st.force_interactive = true;
-                    }
-                    set_click_through(hwnd, false);
                     set_no_activate(hwnd, false);
                     unsafe {
                         SetForegroundWindow(hwnd);
@@ -603,7 +729,7 @@ fn main() {
                     window.set_focus();
                 }
                 IpcMessage::Deactivate => {
-                    {
+                    if !is_dragging.load(Ordering::SeqCst) {
                         let mut st = hit_state.lock().unwrap();
                         st.force_interactive = false;
                     }

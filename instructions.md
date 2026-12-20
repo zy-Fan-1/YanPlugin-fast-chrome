@@ -1,4 +1,4 @@
-# Fast Chrome for Yan Agent (v3.0.4)
+# Fast Chrome for Yan Agent (v3.0.5)
 
 本插件通过 CDP（Chrome DevTools Protocol）零依赖直连本机独立隔离的 Chrome（默认端口 `9222`，默认 Profile 位于 `~/.fast-chrome/chrome-profile`，支持通过环境变量 `CHROME_PROFILE_DIR` 或 `~/.fast-chrome/config.json` 自定义），专为高速与强代码模型优化。
 

@@ -1022,7 +1022,18 @@ html[data-theme="light"] .orb-halo {
   bottom: calc(50% + 31px);
 }
 
-.stage.menu-open .ctx-menu {
+.stage.top-tight .ctx-menu {
+  bottom: auto;
+  top: calc(50% + 26px);
+  transform: translate3d(-50%, -6px, 0) scale(0.96);
+}
+
+.stage.top-tight[data-mode="command"] .ctx-menu {
+  top: calc(50% + 31px);
+}
+
+.stage.menu-open .ctx-menu,
+.stage.top-tight.menu-open .ctx-menu {
   opacity: 1;
   transform: translate3d(-50%, 0, 0) scale(1);
   pointer-events: auto;
@@ -1100,7 +1111,22 @@ html[data-theme="light"] .orb-halo {
   bottom: calc(50% + 66px);
 }
 
-.micro-toast.show {
+.stage.top-tight .micro-toast {
+  bottom: auto;
+  top: calc(50% + 26px);
+  transform: translate3d(-50%, -6px, 0) scale(0.96);
+}
+
+.stage.top-tight[data-mode="command"] .micro-toast {
+  top: calc(50% + 31px);
+}
+
+.stage.top-tight.menu-open .micro-toast {
+  top: calc(50% + 66px);
+}
+
+.micro-toast.show,
+.stage.top-tight .micro-toast.show {
   opacity: 1;
   transform: translate3d(-50%, 0, 0) scale(1);
   visibility: visible;

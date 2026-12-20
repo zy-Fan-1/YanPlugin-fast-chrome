@@ -29,7 +29,7 @@ const TOOLS = [
   {
     name: 'batch',
     description:
-      'FASTEST WAY: combine nav/wait_for/fill/click/select/check/press/scroll/loop into 1 call. Supports @eN, t:LabelText semantic locator, opt:true (skip missing popups), auto-retry, and Esc×2 user brake.',
+      'FASTEST WAY: combine nav/wait_for/fill/click/drag/select/check/press/scroll/loop into 1 call. Supports real CDP click & drag, container scroll(id), @eN, t:LabelText semantic locator, opt:true (skip missing popups), auto-retry, and Esc×2 user brake.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -41,15 +41,20 @@ const TOOLS = [
             properties: {
               a: {
                 type: 'string',
-                enum: ['nav', 'wait_for', 'click', 'fill', 'select', 'check', 'press', 'scroll', 'loop', 'wait'],
+                enum: ['nav', 'wait_for', 'click', 'drag', 'fill', 'select', 'check', 'press', 'scroll', 'loop', 'wait'],
                 description: 'Action type',
               },
-              id: { type: 'string', description: '@e12, t:LabelText, or CSS selector' },
+              id: { type: 'string', description: '@e12, t:LabelText, or CSS selector (source for drag, container for scroll)' },
+              to: { description: 'Target selector or [x, y] coordinate (for drag / scroll into view)' },
+              from: { description: 'Start coordinate [x, y] or {x, y} (for drag)' },
+              dx: { type: 'number', description: 'Horizontal offset px (for drag/scroll)' },
+              dy: { type: 'number', description: 'Vertical offset px (for drag)' },
+              steps: { type: 'number', description: 'For drag: pointer move steps (default 10, 2-40)' },
               v: { description: 'Value: URL/text/option/bool/key/scroll-px/wait-ms' },
               opt: { type: 'boolean', description: 'Optional op: skip in 0ms if missing (e.g. close popup)' },
               until: { type: 'string', description: 'For loop: stop when text or selector appears' },
               times: { type: 'number', description: 'For loop: max iterations (default 5, max 20)' },
-              ms: { type: 'number', description: 'Optional timeout/settle cap ms (0=no wait on click)' },
+              ms: { type: 'number', description: 'Optional timeout/settle/duration ms (0=no wait on click/loop)' },
               clr: { type: 'boolean', description: 'Clear before fill (default true)' },
             },
             required: ['a'],
@@ -321,11 +326,15 @@ async function handleToolCall(name, args = {}) {
   if (name === 'eval') {
     const code = String(args.js || '').trim();
     if (!code) throw new Error('eval 需要参数 js');
-    const needsBlock =
-      /\b(return|await|const|let|var|for|while|if|try|throw)\b/.test(code) ||
-      code.includes(';') ||
-      code.includes('\n');
-    const expr = needsBlock ? `(async () => {\n${code}\n})()` : `(${code})`;
+    const stripped = code.replace(/;\s*$/, '');
+    let isSingleExpr = false;
+    try {
+      new Function(`return (async () => (\n${stripped}\n))`);
+      isSingleExpr = true;
+    } catch {}
+    const expr = isSingleExpr
+      ? `(async () => (\n${stripped}\n))()`
+      : `(async () => {\n${code}\n})()`;
     const val = await session.eval(expr, { awaitPromise: true, returnByValue: true, timeoutMs: 20000 });
     let out =
       val === undefined
@@ -402,7 +411,7 @@ async function handleRpc(req) {
         result: {
           protocolVersion: clientVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: 'fast-chrome-mcp', version: '3.0.4' },
+          serverInfo: { name: 'fast-chrome-mcp', version: '3.0.5' },
         },
       });
       return;

@@ -20,7 +20,7 @@ const YAN_PROXY_HTML = join(__dirname, 'yan-proxy.html');
 const VOICE_WORKER_PS1 = join(__dirname, 'voice-worker.ps1');
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
-const VERSION = '3.0.4';
+const VERSION = '3.0.5';
 
 const state = {
   cdpAlive: false,
@@ -36,6 +36,8 @@ const state = {
   theme: 'dark',
   lang: 'zh-CN',
   autoSend: true,
+  preferFastChrome: true,
+  defaultReasoning: 'low',
   voiceActive: false,
   voiceReady: false,
   voiceEngine: '',
@@ -75,6 +77,8 @@ function getStatusSnapshot() {
     theme: state.theme,
     lang: state.lang,
     autoSend: state.autoSend,
+    preferFastChrome: state.preferFastChrome,
+    defaultReasoning: state.defaultReasoning,
     voiceActive: state.voiceActive,
     voiceReady: state.voiceReady,
     voiceEngine: state.voiceEngine,
@@ -381,6 +385,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   // --- Command Dispatch (Capsule -> Yan Agent) ---
+  function applyFastChromeRoute(rawText, body = {}) {
+    const text = String(rawText || '').trim();
+    if (!text) return '';
+    if (!state.preferFastChrome || body.raw === true) return text;
+    if (text.startsWith('/')) return text;
+    if (/fast[-\s]?chrome|内置浏览器|yan\s*浏览器/i.test(text)) return text;
+    return `/fast-chrome ${text}（优先使用 fast-chrome 操作隔离 Chrome，不要用内置浏览器）`;
+  }
+
   if (req.method === 'POST' && pathname === '/command') {
     const body = await readJsonBody(req);
     const text = String(body.text || '').trim();
@@ -388,6 +401,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 400, { ok: false, error: 'empty text' });
       return;
     }
+    const routedText = applyFastChromeRoute(text, body);
     const targetSessionId =
       body.targetSessionId !== undefined && body.targetSessionId !== null && body.targetSessionId !== ''
         ? String(body.targetSessionId)
@@ -396,15 +410,18 @@ const server = http.createServer(async (req, res) => {
     broadcast(
       'command',
       {
-        text,
+        text: routedText,
+        rawText: text,
         source: body.source || 'capsule',
         targetSessionId,
         autoSend: body.autoSend !== undefined ? Boolean(body.autoSend) : state.autoSend,
+        reasoningMode:
+          body.reasoningMode !== undefined ? String(body.reasoningMode || '') : state.defaultReasoning,
         ts: Date.now(),
       },
       'yan'
     );
-    sendJson(res, 200, { ok: true, yanClients, targetSessionId });
+    sendJson(res, 200, { ok: true, yanClients, targetSessionId, routedText });
     return;
   }
 
@@ -502,6 +519,12 @@ const server = http.createServer(async (req, res) => {
         if (body.theme === 'light' || body.theme === 'dark') state.theme = body.theme;
         if (body.lang === 'zh-CN' || body.lang === 'en-US') state.lang = body.lang;
         if (typeof body.autoSend === 'boolean') state.autoSend = body.autoSend;
+        if (typeof body.preferFastChrome === 'boolean') state.preferFastChrome = body.preferFastChrome;
+        if (typeof body.defaultReasoning === 'string') {
+          const allowed = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+          const next = body.defaultReasoning.trim().toLowerCase();
+          if (allowed.has(next)) state.defaultReasoning = next;
+        }
       } else if (type === 'show-capsule') {
         broadcast('show-capsule', { focus: Boolean(body.focus), ts: Date.now() }, 'capsule');
       } else if (type === 'hide-capsule') {

@@ -1,7 +1,7 @@
 {
   "id": "fast-chrome-capsule",
   "name": "Fast Chrome",
-  "version": "3.0.4",
+  "version": "3.0.5",
   "description": "Fast Chrome v3.0 后台会话路由与精简设置面板：配合独立真透明桌面灵动胶囊使用，零窗口遮挡、支持多会话钉选路由与一键启动。",
   "main": "index.js",
   "styles": "index.css",

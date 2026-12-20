@@ -6,7 +6,8 @@ const INTERACTIVE_SEL_LIST = [
   '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
   '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
   '[role="combobox"]', '[role="textbox"]', '[role="searchbox"]',
-  '[role="option"]', '[contenteditable="true"]', '[onclick]',
+  '[role="option"]', '[role="slider"]', '[draggable="true"]',
+  '[contenteditable="true"]', '[onclick]',
 ].join(',');
 
 // v3.0.0: Chrome page runtime is completely clean — NO floating capsule, NO voice UI, NO Alt+Space hijack.
@@ -65,6 +66,7 @@ const LIVE_RUNTIME_INSTALLER = `(() => {
     if (tag === 'input') return 'in:' + (el.type || 'text').toLowerCase();
     const r = el.getAttribute('role');
     if (r) return r;
+    if (el.getAttribute('draggable') === 'true') return 'draggable';
     if (el.isContentEditable) return 'editable';
     return tag;
   }
@@ -150,6 +152,9 @@ const LIVE_RUNTIME_INSTALLER = `(() => {
         const t = (el.type || 'text').toLowerCase();
         if (t === 'checkbox' || t === 'radio') {
           extras.push(el.checked ? 'chk=1' : 'chk=0');
+        } else if (t === 'range') {
+          extras.push('val=' + JSON.stringify(el.value));
+          extras.push('range=' + (el.min || '0') + '..' + (el.max || '100'));
         } else if (t !== 'password' && el.value) {
           extras.push('val=' + JSON.stringify(clean(el.value, 40)));
         } else if (t === 'password' && el.value) {
@@ -633,6 +638,7 @@ const ACTION_LABELS = {
   nav: '打开页面',
   wait_for: '等待元素',
   click: '点击',
+  drag: '拖拽',
   fill: '填写',
   select: '选择',
   check: '勾选',
@@ -641,6 +647,79 @@ const ACTION_LABELS = {
   loop: '循环操作',
   wait: '等待',
 };
+
+function parsePoint(raw) {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const x = Number(raw[0]);
+    const y = Number(raw[1]);
+    if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
+  } else if (raw && typeof raw === 'object' && raw.x != null && raw.y != null) {
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
+  }
+  return null;
+}
+
+async function performCdpClick(session, ref, retryMs = 600) {
+  const box = await session.eval(`(async () => {
+    ${RESOLVE_HELPER}
+    const el = ${retryMs > 0 ? `await __fcResolveRetry(${JSON.stringify(ref)}, ${retryMs})` : `__fcResolve(${JSON.stringify(ref)}, true)`};
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    window.__fcHud?.pulse(el);
+    if (window.__fc_live) window.__fc_live.agentActing = true;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const inView = r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight;
+    return { x, y, inView };
+  })()`);
+
+  if (!box) return false;
+
+  try {
+    if (box.inView) {
+      await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+      await session.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: box.x,
+        y: box.y,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      });
+      await session.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: box.x,
+        y: box.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+    } else {
+      await session.eval(`(() => {
+        ${RESOLVE_HELPER}
+        const el = __fcResolve(${JSON.stringify(ref)}, true);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const downOpts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+        const upOpts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, buttons: 0 };
+        if (typeof PointerEvent === 'function') el.dispatchEvent(new PointerEvent('pointerdown', downOpts));
+        el.dispatchEvent(new MouseEvent('mousedown', downOpts));
+        if (typeof PointerEvent === 'function') el.dispatchEvent(new PointerEvent('pointerup', upOpts));
+        el.dispatchEvent(new MouseEvent('mouseup', upOpts));
+        el.dispatchEvent(new MouseEvent('click', upOpts));
+        return true;
+      })()`);
+    }
+    return true;
+  } finally {
+    await session.eval('if (window.__fc_live) window.__fc_live.agentActing = false;', { awaitPromise: false }).catch(() => {});
+  }
+}
 
 export async function executeBatch(session, ops, { stopOnNav = true, onStep } = {}) {
   await ensureLiveHooks(session);
@@ -715,7 +794,7 @@ export async function executeBatch(session, ops, { stopOnNav = true, onStep } = 
         results.push(`#${i + 1} wait_for ${targetId || textNeedle} ok=${matched} (${Date.now() - t0}ms)`);
       } else if (action === 'loop') {
         const times = Math.max(1, Math.min(20, Number(op.times) || 5));
-        const stepMs = Math.max(30, Math.min(2000, Number(op.ms) || 150));
+        const stepMs = op.ms === 0 ? 0 : Math.max(0, Math.min(2000, op.ms == null ? 80 : Number(op.ms)));
         const untilStr = op.until ? String(op.until) : '';
         let ran = 0;
         let stopReason = 'max_times';
@@ -740,26 +819,56 @@ export async function executeBatch(session, ops, { stopOnNav = true, onStep } = 
             }
           }
 
-          if (op.id) {
-            const clicked = await session.eval(`(() => {
-              ${RESOLVE_HELPER}
-              const el = __fcResolve(${JSON.stringify(op.id)}, true);
-              if (!el) return false;
-              el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-              window.__fcHud?.pulse(el);
-              el.click();
-              return true;
-            })()`).catch(() => false);
+          if (op.id && op.v === undefined) {
+            const clicked = await performCdpClick(session, op.id, 0).catch(() => false);
             if (!clicked) {
               stopReason = 'target_gone';
               break;
             }
+          } else if (op.id && op.v !== undefined) {
+            const delta = Number(op.v) || 400;
+            const moved = await session.eval(`(() => {
+              ${RESOLVE_HELPER}
+              const el = __fcResolve(${JSON.stringify(op.id)}, true);
+              if (!el) return null;
+              let box = el;
+              const canScroll = (n) => n && (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1);
+              if (!canScroll(box)) {
+                let p = box.parentElement;
+                while (p && p !== document.body && p !== document.documentElement) {
+                  if (canScroll(p)) { box = p; break; }
+                  p = p.parentElement;
+                }
+              }
+              const prevTop = box.scrollTop;
+              const prevLeft = box.scrollLeft;
+              box.scrollBy({ top: ${delta}, behavior: 'instant' });
+              return box.scrollTop !== prevTop || box.scrollLeft !== prevLeft;
+            })()`).catch(() => null);
+            if (moved === null) {
+              stopReason = 'target_gone';
+              break;
+            }
+            if (!moved) {
+              stopReason = 'reached_end';
+              break;
+            }
           } else {
             const delta = Number(op.v) || 800;
-            await session.eval(`window.scrollBy(0, ${delta})`);
+            const moved = await session.eval(`(() => {
+              const prevY = window.scrollY;
+              window.scrollBy(0, ${delta});
+              return window.scrollY !== prevY;
+            })()`).catch(() => false);
+            if (!moved) {
+              stopReason = 'reached_end';
+              break;
+            }
           }
           ran++;
-          await waitDomQuiet(session, Math.min(60, stepMs), stepMs);
+          if (stepMs > 0) {
+            await waitDomQuiet(session, Math.min(50, stepMs), stepMs);
+          }
         }
         results.push(`#${i + 1} loop x${ran} (${stopReason}, ${Date.now() - t0}ms)`);
       } else if (action === 'fill') {
@@ -842,45 +951,10 @@ export async function executeBatch(session, ops, { stopOnNav = true, onStep } = 
           navTriggered = true;
         });
         try {
-          const box = await session.eval(`(async () => {
-            ${RESOLVE_HELPER}
-            const el = await __fcResolveRetry(${JSON.stringify(op.id)}, ${retryMs});
-            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-            window.__fcHud?.pulse(el);
-            if (window.__fc_live) window.__fc_live.agentActing = true;
-            const r = el.getBoundingClientRect();
-            const inView = r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2, inView };
-          })()`);
+          const clicked = await performCdpClick(session, op.id, retryMs);
+          if (!clicked) throw new Error(`target not found: ${op.id}`);
 
-          try {
-            if (box && box.inView) {
-              await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-              await session.send('Input.dispatchMouseEvent', {
-                type: 'mousePressed',
-                x: box.x,
-                y: box.y,
-                button: 'left',
-                clickCount: 1,
-              });
-              await session.send('Input.dispatchMouseEvent', {
-                type: 'mouseReleased',
-                x: box.x,
-                y: box.y,
-                button: 'left',
-                clickCount: 1,
-              });
-            } else {
-              await session.eval(`(() => {
-                ${RESOLVE_HELPER}
-                __fcResolve(${JSON.stringify(op.id)}).click();
-              })()`);
-            }
-          } finally {
-            await session.eval('if (window.__fc_live) window.__fc_live.agentActing = false;', { awaitPromise: false }).catch(() => {});
-          }
-
-          const capMs = op.ms === 0 ? 0 : Math.min(1500, Number(op.ms) || 600);
+          const capMs = op.ms === 0 ? 0 : Math.min(1500, op.ms == null ? 250 : Number(op.ms));
           if (capMs > 0) {
             const settle = await waitDomQuiet(session, 50, capMs);
             if (settle.navigated) navTriggered = true;
@@ -903,6 +977,93 @@ export async function executeBatch(session, ops, { stopOnNav = true, onStep } = 
         } else {
           results.push(`#${i + 1} click ${op.id} ok (${Date.now() - t0}ms)`);
         }
+      } else if (action === 'drag') {
+        let startPt = parsePoint(op.from);
+        if (!startPt) {
+          if (!op.id) throw new Error('drag requires id (source selector) or from ([x, y])');
+          startPt = await session.eval(`(async () => {
+            ${RESOLVE_HELPER}
+            const el = await __fcResolveRetry(${JSON.stringify(op.id)}, ${retryMs});
+            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            window.__fcHud?.pulse(el);
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          })()`);
+        }
+
+        let endPt = parsePoint(op.to);
+        if (!endPt && typeof op.to === 'string' && op.to.trim()) {
+          endPt = await session.eval(`(async () => {
+            ${RESOLVE_HELPER}
+            const el = await __fcResolveRetry(${JSON.stringify(op.to)}, ${retryMs});
+            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          })()`);
+        }
+        if (!endPt) {
+          let dx = op.dx != null ? Number(op.dx) : NaN;
+          let dy = op.dy != null ? Number(op.dy) : NaN;
+          if (!Number.isFinite(dx) && !Number.isFinite(dy)) {
+            if (Array.isArray(op.v) && op.v.length >= 2) {
+              dx = Number(op.v[0]);
+              dy = Number(op.v[1]);
+            } else if (op.v && typeof op.v === 'object') {
+              dx = Number(op.v.dx ?? op.v.x ?? 0);
+              dy = Number(op.v.dy ?? op.v.y ?? 0);
+            }
+          }
+          if (Number.isFinite(dx) || Number.isFinite(dy)) {
+            endPt = {
+              x: startPt.x + (Number.isFinite(dx) ? dx : 0),
+              y: startPt.y + (Number.isFinite(dy) ? dy : 0),
+            };
+          }
+        }
+        if (!endPt) throw new Error('drag requires to (selector/[x,y]) or dx/dy offset');
+
+        const steps = Math.max(2, Math.min(40, Number(op.steps) || 10));
+        const durationMs = op.ms === 0 ? 0 : Math.max(0, Math.min(2000, op.ms == null ? 120 : Number(op.ms)));
+        const stepDelay = Math.round(durationMs / steps);
+
+        await session.eval('if (window.__fc_live) window.__fc_live.agentActing = true;', { awaitPromise: false }).catch(() => {});
+        try {
+          await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: startPt.x, y: startPt.y });
+          await session.send('Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: startPt.x,
+            y: startPt.y,
+            button: 'left',
+            buttons: 1,
+            clickCount: 1,
+          });
+          for (let s = 1; s <= steps; s++) {
+            const ratio = s / steps;
+            const xi = startPt.x + (endPt.x - startPt.x) * ratio;
+            const yi = startPt.y + (endPt.y - startPt.y) * ratio;
+            await session.send('Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x: xi,
+              y: yi,
+              button: 'left',
+              buttons: 1,
+            });
+            if (stepDelay > 0) await sleep(stepDelay);
+          }
+          if (durationMs > 0) await sleep(16);
+          await session.send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: endPt.x,
+            y: endPt.y,
+            button: 'left',
+            buttons: 0,
+            clickCount: 1,
+          });
+        } finally {
+          await session.eval('if (window.__fc_live) window.__fc_live.agentActing = false;', { awaitPromise: false }).catch(() => {});
+        }
+        await waitDomQuiet(session, 40, 180);
+        results.push(`#${i + 1} drag ${op.id || `(${Math.round(startPt.x)},${Math.round(startPt.y)})`} -> (${Math.round(endPt.x)},${Math.round(endPt.y)}) ok (${Date.now() - t0}ms)`);
       } else if (action === 'press') {
         const keyName = String(op.v || 'Enter');
         if (op.id) {
@@ -957,14 +1118,64 @@ export async function executeBatch(session, ops, { stopOnNav = true, onStep } = 
           results.push(`#${i + 1} press ${keyName} ok (${Date.now() - t0}ms)`);
         }
       } else if (action === 'scroll') {
-        const v = op.v ?? 600;
-        await session.eval(`(() => {
-          const v = ${JSON.stringify(v)};
-          if (v === 'top') window.scrollTo(0, 0);
-          else if (v === 'bottom') window.scrollTo(0, document.body.scrollHeight);
-          else window.scrollBy(0, Number(v) || 600);
-        })()`);
-        results.push(`#${i + 1} scroll ${v} ok (${Date.now() - t0}ms)`);
+        const v = op.v ?? (op.dx != null ? 0 : 600);
+        const dx = Number(op.dx) || 0;
+        if (op.id) {
+          const info = await session.eval(`(async () => {
+            ${RESOLVE_HELPER}
+            const el = await __fcResolveRetry(${JSON.stringify(op.id)}, ${retryMs});
+            const toSel = ${JSON.stringify(typeof op.to === 'string' ? op.to : '')};
+            if (toSel) {
+              const target = await __fcResolveRetry(toSel, ${retryMs});
+              target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+              const c = el;
+              return { top: Math.round(c.scrollTop || 0), max: Math.max(0, Math.round((c.scrollHeight || 0) - (c.clientHeight || 0))), mode: 'into_view' };
+            }
+            const canScroll = (n) => n && (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1);
+            let box = canScroll(el) ? el : null;
+            if (!box) {
+              let p = el.parentElement;
+              while (p && p !== document.body && p !== document.documentElement) {
+                if (canScroll(p)) { box = p; break; }
+                p = p.parentElement;
+              }
+            }
+            const v = ${JSON.stringify(v)};
+            const dx = ${dx};
+            if (!box || v === 'into_view') {
+              el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+              const y = Math.round(window.scrollY || 0);
+              const max = Math.max(0, Math.round((document.documentElement.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight));
+              return { top: y, max, mode: 'into_view' };
+            }
+            if (v === 'top') box.scrollTo({ top: 0, behavior: 'instant' });
+            else if (v === 'bottom') box.scrollTo({ top: box.scrollHeight, behavior: 'instant' });
+            else box.scrollBy({ left: dx, top: Number(v) || 0, behavior: 'instant' });
+            return {
+              top: Math.round(box.scrollTop || 0),
+              max: Math.max(0, Math.round((box.scrollHeight || 0) - (box.clientHeight || 0))),
+              mode: 'container',
+            };
+          })()`);
+          results.push(`#${i + 1} scroll ${op.id} ${op.to || v} ok (top=${info.top}/${info.max}, ${Date.now() - t0}ms)`);
+        } else if (typeof op.to === 'string' && op.to.trim()) {
+          await session.eval(`(async () => {
+            ${RESOLVE_HELPER}
+            const target = await __fcResolveRetry(${JSON.stringify(op.to)}, ${retryMs});
+            target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+          })()`);
+          results.push(`#${i + 1} scroll into_view ${op.to} ok (${Date.now() - t0}ms)`);
+        } else {
+          const y = await session.eval(`(() => {
+            const v = ${JSON.stringify(v)};
+            const dx = ${dx};
+            if (v === 'top') window.scrollTo(0, 0);
+            else if (v === 'bottom') window.scrollTo(0, document.body.scrollHeight);
+            else window.scrollBy(dx, Number(v) || 0);
+            return Math.round(window.scrollY || 0);
+          })()`);
+          results.push(`#${i + 1} scroll ${v} ok (y=${y}, ${Date.now() - t0}ms)`);
+        }
       } else if (action === 'wait') {
         const ms = Math.max(0, Math.min(5000, Number(op.v) || 150));
         await sleep(ms);

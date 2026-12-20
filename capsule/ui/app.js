@@ -25,6 +25,7 @@
     menuOpen: false,
     dropdownOpen: false,
     dropUp: false,
+    topTight: false,
     edgeDocked: false,
     listening: false,
     voiceStarting: false,
@@ -56,6 +57,7 @@
   let lastSessionsSig = '';
   let lastHitSig = '';
   let hitSyncTimer = null;
+  let hitSyncTimerLate = null;
 
   // ── Native IPC Bridge ──
   function ipcSend(payload) {
@@ -137,13 +139,15 @@
 
   // ── Fixed-Canvas Hit-Region Reporting (Click-Through Outside Capsule) ──
   function updateDropDirection() {
+    const availTop = window.screen?.availTop || 0;
+    const pillCenterY = (window.screenY || 0) + (window.innerHeight || 520) / 2;
+    state.topTight = (pillCenterY - availTop) < 88;
     if (!state.dropdownOpen) {
       state.dropUp = false;
       return;
     }
     const needBelow = 248; // session bar + dropdown + breathing margin
-    const availBottom = (window.screen?.availTop || 0) + (window.screen?.availHeight || window.screen?.height || 900);
-    const pillCenterY = (window.screenY || 0) + (window.innerHeight || 520) / 2;
+    const availBottom = availTop + (window.screen?.availHeight || window.screen?.height || 900);
     const spaceBelow = availBottom - pillCenterY;
     state.dropUp = spaceBelow > 0 && spaceBelow < needBelow;
   }
@@ -185,10 +189,15 @@
   function scheduleHitRects() {
     pushHitRects();
     if (hitSyncTimer) clearTimeout(hitSyncTimer);
+    if (hitSyncTimerLate) clearTimeout(hitSyncTimerLate);
     hitSyncTimer = setTimeout(() => {
       hitSyncTimer = null;
       pushHitRects();
-    }, 340);
+    }, 180);
+    hitSyncTimerLate = setTimeout(() => {
+      hitSyncTimerLate = null;
+      pushHitRects();
+    }, 350);
   }
 
   function syncFocus(effMode) {
@@ -206,6 +215,7 @@
     stage.classList.toggle('show-sessions', showSessions);
     stage.classList.toggle('dropdown-open', showSessions && state.dropdownOpen);
     stage.classList.toggle('drop-up', showSessions && state.dropdownOpen && state.dropUp);
+    stage.classList.toggle('top-tight', Boolean(state.topTight));
     stage.classList.toggle('menu-open', state.menuOpen);
 
     statusLabel.textContent = computeLabel();
@@ -744,6 +754,21 @@
     } else {
       const cur = getTargetSession();
       if (cur) apiPost('/action', { type: 'set-pin', sessionId: cur.id });
+    }
+  });
+
+  // Collapse when clicking transparent canvas outside pill/popovers (race guard for 16ms hit-test)
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target === document.documentElement || e.target === document.body || e.target === stage) {
+      if (state.menuOpen || state.dropdownOpen || state.mode === 'command') {
+        state.menuOpen = false;
+        state.dropdownOpen = false;
+        if (!state.listening && !state.voiceStarting) {
+          exitCommand();
+        } else {
+          render();
+        }
+      }
     }
   });
 

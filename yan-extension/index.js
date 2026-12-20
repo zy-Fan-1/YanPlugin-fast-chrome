@@ -29,6 +29,8 @@
     theme: 'dark',
     lang: 'zh-CN',
     autoSend: true,
+    preferFastChrome: true,
+    defaultReasoning: 'low',
     launcherPath: '',
   };
 
@@ -222,6 +224,8 @@
     if (snap.theme === 'light' || snap.theme === 'dark') state.theme = snap.theme;
     if (snap.lang === 'zh-CN' || snap.lang === 'en-US') state.lang = snap.lang;
     if (typeof snap.autoSend === 'boolean') state.autoSend = snap.autoSend;
+    if (typeof snap.preferFastChrome === 'boolean') state.preferFastChrome = snap.preferFastChrome;
+    if (typeof snap.defaultReasoning === 'string') state.defaultReasoning = snap.defaultReasoning;
     if (typeof snap.launcherPath === 'string' && snap.launcherPath) {
       state.launcherPath = snap.launcherPath;
       try { localStorage.setItem(LAUNCHER_CACHE_KEY, snap.launcherPath); } catch {}
@@ -459,11 +463,27 @@
     return true;
   }
 
+  async function applySessionReasoning(mode) {
+    const target = String(mode || '').trim().toLowerCase();
+    if (!target) return false;
+    try {
+      // Omit `session` so renderer's default parameter resolves global `state.currentSession`
+      // (avoiding shadowing by this extension's local `state` variable).
+      if (typeof selectReasoningSpeed === 'function') {
+        await Promise.resolve(selectReasoningSpeed(target, { notify: false }));
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
   async function routeCommand(payload) {
     const text = String(payload?.text || '').trim();
     if (!text) return;
     const targetId = payload?.targetSessionId ? String(payload.targetSessionId) : '';
     const autoSend = payload?.autoSend !== false;
+    const reasoningMode =
+      payload?.reasoningMode !== undefined ? String(payload.reasoningMode || '') : state.defaultReasoning;
     let switched = false;
 
     if (targetId && targetId !== state.activeSessionId) {
@@ -472,6 +492,7 @@
         targetItem.click();
         switched = true;
         const inputEl = await waitForComposerInput(1600);
+        await applySessionReasoning(reasoningMode);
         const sent = await injectAndSend(text, autoSend, inputEl);
         if (sent) {
           showToast(autoSend ? '已路由至目标会话并发送' : '已路由并填入目标会话');
@@ -480,6 +501,7 @@
       }
     }
     const inputEl = findComposerInput() || (await waitForComposerInput(800));
+    await applySessionReasoning(reasoningMode);
     const sent = await injectAndSend(text, autoSend, inputEl);
     if (sent) {
       showToast(
@@ -512,6 +534,8 @@
     const tabUrl = panelHost.querySelector('#fcTabUrl');
     const swBlock = panelHost.querySelector('#fcSwBlock');
     const swAuto = panelHost.querySelector('#fcSwAuto');
+    const swPrefer = panelHost.querySelector('#fcSwPrefer');
+    const reasonSel = panelHost.querySelector('#fcReasonSel');
     const themeSel = panelHost.querySelector('#fcThemeSel');
     const langSel = panelHost.querySelector('#fcLangSel');
     const hkHint = panelHost.querySelector('#fcHotkeyHint');
@@ -560,6 +584,8 @@
 
     if (swBlock) swBlock.setAttribute('aria-checked', state.blockMedia ? 'true' : 'false');
     if (swAuto) swAuto.setAttribute('aria-checked', state.autoSend ? 'true' : 'false');
+    if (swPrefer) swPrefer.setAttribute('aria-checked', state.preferFastChrome ? 'true' : 'false');
+    if (reasonSel) reasonSel.value = state.defaultReasoning;
     if (themeSel) themeSel.value = state.theme;
     if (langSel) langSel.value = state.lang;
     if (hkHint) {
@@ -624,6 +650,25 @@
           </div>
           <div class="fc-row">
             <div class="fc-row-label">
+              <span>指令默认走 Fast Chrome</span>
+              <small>关闭则原样发送，不附带路由提示</small>
+            </div>
+            <button class="fc-switch" id="fcSwPrefer" type="button" role="switch" aria-checked="true"></button>
+          </div>
+          <div class="fc-row">
+            <div class="fc-row-label">
+              <span>默认推理深度</span>
+              <small>胶囊发指令前自动切换目标会话</small>
+            </div>
+            <select class="fc-select" id="fcReasonSel">
+              <option value="low">轻度 (low)</option>
+              <option value="medium">中 (medium)</option>
+              <option value="high">高 (high)</option>
+              <option value="">跟随会话</option>
+            </select>
+          </div>
+          <div class="fc-row">
+            <div class="fc-row-label">
               <span>指令自动发送</span>
               <small>关闭则仅填入会话输入框</small>
             </div>
@@ -682,6 +727,12 @@
     });
     host.querySelector('#fcLangSel').addEventListener('change', (e) => {
       apiPost('/action', { type: 'set-settings', lang: e.target.value });
+    });
+    host.querySelector('#fcSwPrefer').addEventListener('click', () => {
+      apiPost('/action', { type: 'set-settings', preferFastChrome: !state.preferFastChrome });
+    });
+    host.querySelector('#fcReasonSel').addEventListener('change', (e) => {
+      apiPost('/action', { type: 'set-settings', defaultReasoning: e.target.value });
     });
     host.querySelector('#fcSwAuto').addEventListener('click', () => {
       apiPost('/action', { type: 'set-settings', autoSend: !state.autoSend });

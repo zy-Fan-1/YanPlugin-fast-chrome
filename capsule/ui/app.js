@@ -29,6 +29,7 @@
     edgeDocked: false,
     listening: false,
     voiceStarting: false,
+    voiceInterim: '',
     doneFlash: '',
     toastText: '',
     toastErr: false,
@@ -231,7 +232,7 @@
     cmdInput.placeholder = state.voiceStarting
       ? '正在准备麦克风…'
       : state.listening
-        ? '正在聆听… 说「停止」可急停'
+        ? (state.voiceInterim || '正在聆听… 说「停止」可急停')
         : `输入指令… (${state.hotkey})`;
 
     const target = getTargetSession();
@@ -481,9 +482,11 @@
     const wasActive = state.listening || state.voiceStarting;
     state.listening = false;
     state.voiceStarting = false;
+    state.voiceInterim = '';
     if (notifyBridge && wasActive) {
       fetch('/voice/stop', { method: 'POST' }).catch(() => {});
     }
+    actionBtn.style.removeProperty('--mic-lvl');
     render();
   }
 
@@ -563,11 +566,33 @@
             state.listening = true;
             state.mode = 'command';
             render();
-          } else if (msg.type === 'interim' && msg.text) {
-            cmdInput.value = msg.text;
+          } else if (msg.type === 'interim') {
+            if (msg.text === '正在识别…') {
+              state.voiceInterim = '正在聆听并识别…';
+            } else if (typeof msg.text === 'string' && msg.text) {
+              state.voiceInterim = '';
+              cmdInput.value = msg.text;
+              cmdInput.scrollLeft = cmdInput.scrollWidth;
+            } else {
+              state.voiceInterim = '';
+            }
             render();
+          } else if (msg.type === 'level') {
+            const lvl = Math.max(0, Math.min(100, Number(msg.level || 0)));
+            const scale = (0.35 + (lvl / 100) * 1.15).toFixed(2);
+            actionBtn.style.setProperty('--mic-lvl', scale);
           } else if (msg.type === 'final' && msg.text) {
-            sendCommand(msg.text, 'capsule-voice');
+            state.voiceInterim = '';
+            cmdInput.value = msg.text;
+            cmdInput.scrollLeft = cmdInput.scrollWidth;
+            render();
+            const finalTxt = msg.text;
+            if (state.autoSend) {
+              setTimeout(() => sendCommand(finalTxt, 'capsule-voice'), 320);
+            } else {
+              // Keep recognized text visible in input box for user review/edit
+              stopVoice(true);
+            }
           } else if (msg.type === 'error') {
             state.voiceStarting = false;
             state.listening = false;

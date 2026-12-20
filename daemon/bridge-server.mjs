@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -18,6 +19,25 @@ const UI_DIR = join(ROOT_DIR, 'capsule', 'ui');
 const LAUNCHER_VBS = join(__dirname, 'start-capsule.vbs');
 const YAN_PROXY_HTML = join(__dirname, 'yan-proxy.html');
 const VOICE_WORKER_PS1 = join(__dirname, 'voice-worker.ps1');
+const SENSEVOICE_WORKER_PY = join(__dirname, 'sensevoice-worker.py');
+const FC_HOME = join(homedir(), '.fast-chrome');
+const SENSEVOICE_PYTHON = join(FC_HOME, 'asr-venv', 'Scripts', 'python.exe');
+const SENSEVOICE_MODEL_DIR = join(FC_HOME, 'models', 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17');
+const SILERO_VAD_PATH = join(FC_HOME, 'models', 'silero_vad.onnx');
+
+function detectSenseVoice() {
+  const modelInt8 = join(SENSEVOICE_MODEL_DIR, 'model.int8.onnx');
+  const modelFp32 = join(SENSEVOICE_MODEL_DIR, 'model.onnx');
+  const tokens = join(SENSEVOICE_MODEL_DIR, 'tokens.txt');
+  const hasModel = existsSync(modelInt8) || existsSync(modelFp32);
+  return (
+    existsSync(SENSEVOICE_WORKER_PY) &&
+    existsSync(SENSEVOICE_PYTHON) &&
+    hasModel &&
+    existsSync(tokens) &&
+    existsSync(SILERO_VAD_PATH)
+  );
+}
 
 export const BRIDGE_PORT = Number(process.env.FAST_CHROME_BRIDGE_PORT || 19222);
 const VERSION = '3.0.5';
@@ -82,6 +102,7 @@ function getStatusSnapshot() {
     voiceActive: state.voiceActive,
     voiceReady: state.voiceReady,
     voiceEngine: state.voiceEngine,
+    voiceBackend: detectSenseVoice() ? 'sensevoice' : 'system-speech',
     launcherPath: existsSync(LAUNCHER_VBS) ? LAUNCHER_VBS : '',
   };
 }
@@ -91,7 +112,17 @@ function stopVoiceWorker(notify = true) {
   if (voiceProc) {
     const p = voiceProc;
     voiceProc = null;
-    try { p.kill(); } catch {}
+    try {
+      if (p.stdin && !p.stdin.destroyed) {
+        p.stdin.write('stop\n');
+        p.stdin.end();
+      }
+    } catch {}
+    setTimeout(() => {
+      try {
+        if (!p.killed) p.kill();
+      } catch {}
+    }, 350).unref?.();
   }
   voiceStdoutBuf = '';
   state.voiceActive = false;
@@ -105,34 +136,45 @@ function stopVoiceWorker(notify = true) {
 
 function startVoiceWorker(lang = 'zh-CN') {
   stopVoiceWorker(false);
-  if (!existsSync(VOICE_WORKER_PS1)) {
-    return { ok: false, error: '未找到 voice-worker.ps1 脚本' };
+  const useSenseVoice = detectSenseVoice();
+  if (!useSenseVoice && !existsSync(VOICE_WORKER_PS1)) {
+    return { ok: false, error: '未找到可用的语音识别脚本' };
   }
   const safeLang = typeof lang === 'string' && lang.trim() ? lang.trim() : state.lang || 'zh-CN';
   state.voiceActive = true;
   state.voiceReady = false;
-  state.voiceEngine = '';
+  state.voiceEngine = useSenseVoice ? 'SenseVoiceSmall' : '';
   voiceStdoutBuf = '';
 
-  const proc = spawn(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      VOICE_WORKER_PS1,
-      '-Lang',
-      safeLang,
-      '-MinConfidence',
-      '0.38',
-    ],
-    {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }
-  );
+  const proc = useSenseVoice
+    ? spawn(
+        SENSEVOICE_PYTHON,
+        [SENSEVOICE_WORKER_PY, '--lang', safeLang],
+        {
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+        }
+      )
+    : spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          VOICE_WORKER_PS1,
+          '-Lang',
+          safeLang,
+          '-MinConfidence',
+          '0.25',
+        ],
+        {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
   voiceProc = proc;
 
   proc.stdout.setEncoding('utf8');
@@ -157,6 +199,8 @@ function startVoiceWorker(lang = 'zh-CN') {
         broadcastStatus();
       } else if (msg.type === 'interim') {
         broadcast('voice', { type: 'interim', text: String(msg.text || ''), ts: Date.now() });
+      } else if (msg.type === 'level') {
+        broadcast('voice', { type: 'level', level: Math.max(0, Math.min(100, Number(msg.level || 0))), ts: Date.now() });
       } else if (msg.type === 'final') {
         broadcast('voice', {
           type: 'final',

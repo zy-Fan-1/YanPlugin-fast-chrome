@@ -53,7 +53,6 @@ const CANVAS_W: f64 = 384.0;
 const CANVAS_H: f64 = 520.0;
 const PILL_IDLE_HALF_W: f64 = 45.0;
 const PILL_IDLE_HALF_H: f64 = 20.0;
-const PILL_EXPANDED_HALF_W: f64 = 176.0;
 
 #[derive(Debug, Clone)]
 enum UserEvent {
@@ -271,19 +270,19 @@ fn reassert_topmost(hwnd: HWND) {
     }
 }
 
-fn default_bottom_right_position(window: &Window, win_size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
+fn default_top_center_position(window: &Window, win_size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
     if let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) {
         let m_pos = monitor.position();
         let m_size = monitor.size();
         let scale = monitor.scale_factor();
-        let pill_center_x = m_pos.x + m_size.width as i32 - ((PILL_EXPANDED_HALF_W + 24.0) * scale).round() as i32;
-        let pill_center_y = m_pos.y + m_size.height as i32 - ((88.0 + PILL_IDLE_HALF_H) * scale).round() as i32;
+        let pill_center_x = m_pos.x + (m_size.width as i32) / 2;
+        let pill_center_y = m_pos.y + ((12.0 + PILL_IDLE_HALF_H) * scale).round() as i32;
         return PhysicalPosition::new(
             pill_center_x - (win_size.width as i32) / 2,
             pill_center_y - (win_size.height as i32) / 2,
         );
     }
-    PhysicalPosition::new(900, 420)
+    PhysicalPosition::new(900, 120)
 }
 
 fn clamp_pill_center_to_monitor(
@@ -584,7 +583,7 @@ fn main() {
         );
         clamp_pill_center_to_monitor(&window, candidate, win_size)
     } else {
-        default_bottom_right_position(&window, win_size)
+        default_top_center_position(&window, win_size)
     };
     window.set_outer_position(initial_pos);
     reassert_topmost(hwnd);
@@ -754,7 +753,7 @@ fn main() {
                 }
                 IpcMessage::ResetPos => {
                     let size = window.outer_size();
-                    let pos = default_bottom_right_position(&window, size);
+                    let pos = default_top_center_position(&window, size);
                     window.set_visible(true);
                     window.set_outer_position(pos);
                     {

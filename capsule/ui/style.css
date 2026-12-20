@@ -602,6 +602,8 @@ html[data-theme="light"] .orb-halo {
 }
 .action-btn[aria-pressed="true"] .wave {
   display: inline-flex;
+  transform: scaleY(var(--mic-lvl, 1));
+  transition: transform 90ms ease-out;
 }
 
 /* In Live mode without listening, swap action button for emergency stop */

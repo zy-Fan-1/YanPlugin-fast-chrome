@@ -31,6 +31,7 @@
     autoSend: true,
     preferFastChrome: true,
     defaultReasoning: 'low',
+    voiceBackend: 'system-speech',
     launcherPath: '',
   };
 
@@ -226,6 +227,7 @@
     if (typeof snap.autoSend === 'boolean') state.autoSend = snap.autoSend;
     if (typeof snap.preferFastChrome === 'boolean') state.preferFastChrome = snap.preferFastChrome;
     if (typeof snap.defaultReasoning === 'string') state.defaultReasoning = snap.defaultReasoning;
+    if (typeof snap.voiceBackend === 'string' && snap.voiceBackend) state.voiceBackend = snap.voiceBackend;
     if (typeof snap.launcherPath === 'string' && snap.launcherPath) {
       state.launcherPath = snap.launcherPath;
       try { localStorage.setItem(LAUNCHER_CACHE_KEY, snap.launcherPath); } catch {}
@@ -539,6 +541,7 @@
     const themeSel = panelHost.querySelector('#fcThemeSel');
     const langSel = panelHost.querySelector('#fcLangSel');
     const hkHint = panelHost.querySelector('#fcHotkeyHint');
+    const voiceHint = panelHost.querySelector('#fcVoiceHint');
 
     if (capBadge && capTxt && capBtn) {
       if (state.capsuleOnline) {
@@ -588,6 +591,11 @@
     if (reasonSel) reasonSel.value = state.defaultReasoning;
     if (themeSel) themeSel.value = state.theme;
     if (langSel) langSel.value = state.lang;
+    if (voiceHint) {
+      voiceHint.textContent = state.voiceBackend === 'sensevoice'
+        ? '本机离线 SenseVoiceSmall 引擎'
+        : '本机离线 System.Speech 引擎';
+    }
     if (hkHint) {
       hkHint.textContent = `全局快捷键：${state.hotkey} 唤起输入 · 拖动胶囊可跨屏置顶 · Esc×2 急停`;
     }
@@ -603,7 +611,7 @@
             <button class="fc-mini-btn" id="fcCapBtn" type="button">启动胶囊</button>
           </div>
           <div class="fc-sub-actions">
-            <button class="fc-link-btn" id="fcResetPosBtn" type="button">复位到右下角</button>
+            <button class="fc-link-btn" id="fcResetPosBtn" type="button">复位到顶部居中</button>
             <button class="fc-link-btn" id="fcHideCapBtn" type="button">暂时隐藏</button>
             <button class="fc-link-btn" id="fcReconnectBtn" type="button">重连桥接</button>
           </div>
@@ -641,7 +649,7 @@
           <div class="fc-row">
             <div class="fc-row-label">
               <span>语音识别语言</span>
-              <small>本机离线 System.Speech 引擎</small>
+              <small id="fcVoiceHint">本机离线语音引擎</small>
             </div>
             <select class="fc-select" id="fcLangSel">
               <option value="zh-CN">中文 (zh-CN)</option>

@@ -196,6 +196,7 @@ export async function ensureChromeRunning() {
     `--user-data-dir=${PROFILE_DIR}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--hide-crash-restore-bubble',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
   ];
